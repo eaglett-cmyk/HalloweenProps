@@ -31,6 +31,10 @@ const WEB_MAX = 100;   // the site's cap on web sparks (site/server.js WEB_MAX)
 const LOG_DIR = path.join(ROOT, 'logs');
 const PORT = Number(process.env.STATION_PORT || 8460);
 
+// A synced station uses HTTP Basic (station / STATION_TOKEN). Keep BEACON_TOKEN server-side.
+const { BEACON_URL, BEACON_TOKEN, STATION_TOKEN } = process.env;
+const syncEnabled = BEACON_URL?.startsWith('https://') && !!BEACON_TOKEN;
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.ini': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
@@ -87,19 +91,20 @@ function readBody(req, max = 256 * 1024) {
   });
 }
 
-// Optional HomeServ sync. Each save sends a snapshot, so the next save covers a missed update.
+// Optional HomeServ sync. Each eligible save sends a snapshot, so the next save covers a missed update.
 async function pushBeacon({ savedAt, tonight }) {
-  const { BEACON_URL, BEACON_TOKEN } = process.env;
-  if (!BEACON_URL || !BEACON_URL.startsWith('https://') || !BEACON_TOKEN || !tonight) return;
+  if (!syncEnabled) return;
   const { year, moonPoints, moonFull } = tonight;
-  try {
-    const res = await fetch(BEACON_URL, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { Authorization: 'Bearer ' + BEACON_TOKEN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ savedAt, tonight: { year, moonPoints, moonFull } }),
-    });
-    if (!res.ok) console.warn('Beacon update rejected:', res.status);
-  } catch { console.warn('Beacon update failed'); }
+  const zone = { timeZone: 'America/Chicago', year: 'numeric' };
+  if (year !== Number(new Intl.DateTimeFormat('en-US', zone).format(new Date()))) return;
+  const date = new Intl.DateTimeFormat('en-CA', { ...zone, month: '2-digit', day: '2-digit' });
+  if (date.format(new Date(savedAt)) !== year + '-10-31') return;
+  const res = await fetch(BEACON_URL, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+    headers: { Authorization: 'Bearer ' + BEACON_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ savedAt, tonight: { year, moonPoints, moonFull } }),
+  });
+  if (!res.ok) console.warn('Beacon update rejected:', res.status);
 }
 
 async function handler(req, res) {
@@ -108,6 +113,13 @@ async function handler(req, res) {
   const p = decodeURIComponent(url.pathname);
 
   if (p === '/health') { send(res, 200, 'ok'); return; }
+  if (syncEnabled && (p === '/' || p === '/index.html' || p === '/api/state')) {
+    if (!STATION_TOKEN) { send(res, 503, 'Set STATION_TOKEN before enabling Beacon sync'); return; }
+    if (req.headers.authorization !== 'Basic ' + Buffer.from('station:' + STATION_TOKEN).toString('base64')) {
+      send(res, 401, 'Station login required', 'text/plain', { 'WWW-Authenticate': 'Basic realm="Station"' });
+      return;
+    }
+  }
   if (p === '/favicon.ico' || p === '/favicon.svg') {
     send(res, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 4 52 24 32 60 12 24Z" fill="#a78bfa"/><path d="M32 4 52 24H12Z" fill="#ddd6fe"/></svg>',
          'image/svg+xml', { 'Cache-Control': 'public, max-age=86400' });
@@ -134,9 +146,18 @@ async function handler(req, res) {
       return;
     }
     if (req.method === 'PUT' || req.method === 'POST') {
+      // Browser sign-in is automatic, so reject cross-origin form submissions too.
+      if (syncEnabled && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+        send(res, 415, 'expected JSON'); return;
+      }
       try {
         const body = await readBody(req);
-        const incoming = JSON.parse(body);              // must be JSON
+        const incoming = JSON.parse(body);
+        const t = incoming?.tonight;
+        if (!t || !Number.isInteger(t.year) || t.year < 1000 || t.year > 9999 ||
+            !Number.isInteger(t.moonPoints) || t.moonPoints < 0 || t.moonPoints > 0xFFFF ||
+            typeof t.moonFull !== 'boolean' || typeof incoming.savedAt !== 'string' ||
+            !Number.isFinite(Date.parse(incoming.savedAt))) throw new Error('invalid station state');
         // A wiped state.json carries a resetId; a page loaded before the wipe still holds the old
         // counters and must not write them back (reload it and it picks up the clean copy).
         let cur = null;
@@ -148,7 +169,7 @@ async function handler(req, res) {
         fs.mkdirSync(STATE_DIR, { recursive: true });
         fs.writeFileSync(file + '.tmp', body);
         fs.renameSync(file + '.tmp', file);
-        void pushBeacon(incoming);
+        pushBeacon(incoming).catch(() => console.warn('Beacon update failed'));
         send(res, 200, '{"ok":true}', 'application/json; charset=utf-8');
       } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
       return;

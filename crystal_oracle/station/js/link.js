@@ -233,10 +233,9 @@ function service() {
 
 // ---------------------------------------------------------------- public API
 export const link = {
-  begin(addr, group = 1, token = '') { s_group = group; s_token = token; this.connect(addr); },
-  connect(addr) {
-    s_addr = addr;
-    s_wantOpen = !!wsUrl(addr);
+  begin(addr, group = 1, token = '') { s_group = group; s_addr = addr; s_token = token; this.connect(); },
+  connect() {
+    s_wantOpen = !!wsUrl(s_addr);
     s_backoffMs = 1000;
     clearTimeout(s_reconnectTimer);
     openSocket();

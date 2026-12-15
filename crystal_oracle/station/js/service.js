@@ -253,14 +253,12 @@ function renderCrystalsLive() {
 }
 
 function pageReader() {
-  const addr = el('input', { type: 'text', value: cfg.plinth, placeholder: 'dragonglow-plinth.local:81 or 192.168.1.50:81', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
   return el('div', { class: 'page' },
     el('h2', {}, 'Reader - the plinth link'),
-    el('div', { class: 'row' }, el('span', { class: 'label' }, 'Plinth address:'), addr,
-      el('button', { class: 'btn accent', onclick: () => { S.setConfig('station.plinth', addr.value.trim()); link.connect(cfg.plinth); s_msg = `connecting to ${link.url()}`; render(); } }, 'Connect')),
+    el('button', { class: 'btn accent', onclick: () => { link.connect(); s_msg = `connecting to ${link.url()}`; render(); } }, 'Reconnect'),
     el('div', { id: 'reader-live' }),
     cfg.chests ? chestsBlock() : null,
-    el('p', { class: 'hint' }, 'The plinth must be on the same Wi-Fi, flashed with PLINTH_LINK_WIFI 1. Its serial console prints the IP; status requires /?token=<link token>. Reload to change the token. For a test without hardware run station/fake_plinth.js with LINK_TOKEN set and use 127.0.0.1:81 (or the PC\'s IP from the iPad).'));
+    el('p', { class: 'hint' }, 'The plinth must be on the same Wi-Fi, flashed with PLINTH_LINK_WIFI 1. Its serial console prints the IP; status requires /?token=<link token>. Reload to change the address and enter the token again. For a test without hardware run station/fake_plinth.js with LINK_TOKEN set and use 127.0.0.1:81 (or the PC\'s IP from the iPad).'));
 }
 // ---- Chests ([station] chests = yes): the Hoard Hub's prize chests, through the plinth (LT_CHEST / LT_CHEST_INFO).
 // Counts per tier assume the hub's default port tiers (1-5 = Silver Coin, 6-10 = Gold Star, 11-15 = Dragon Gem):

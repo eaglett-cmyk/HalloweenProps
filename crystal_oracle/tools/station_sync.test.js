@@ -9,6 +9,7 @@ function load(file, env, mocks = {}) {
   const files = new Map();
   const fs = {
     existsSync: () => false, mkdirSync() {},
+    readFile(name, encoding, done) { done(null, files.get(name) || '{}'); },
     readFileSync(name) {
       if (!files.has(name)) throw Object.assign(new Error(), { code: 'ENOENT' });
       return files.get(name);
@@ -35,6 +36,11 @@ test('station sends the token without exposing it in the displayed address', asy
     link.begin('reader', 1, 'fixture');
     assert.equal(opened, 'ws://reader:81/?token=fixture');
     assert.equal(link.url(), 'ws://reader:81/');
+    opened = '';
+    link.connect('other');
+    assert.equal(opened, 'ws://reader:81/?token=fixture');
+    link.begin('other', 1, 'second');
+    assert.equal(opened, 'ws://other:81/?token=second');
   } finally { link.disconnect(); global.WebSocket = original; }
 });
 
@@ -61,14 +67,55 @@ function request(handler, method, url, body = '', headers = {}) {
   });
 }
 
+const year = Number(new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: 'America/Chicago' }).format(new Date()));
+const sync = { BEACON_URL: 'https://example.invalid/api/beacon/station', BEACON_TOKEN: 'fixture', STATION_TOKEN: 'local' };
+const headers = { authorization: 'Basic ' + Buffer.from('station:local').toString('base64'), 'content-type': 'application/json' };
+const tonight = { year, moonPoints: 8, moonFull: false };
+const savedAt = year + '-11-01T02:00:00Z'; // still Halloween in Chicago
+
+test('synced state requires station credentials and JSON for both write methods', async () => {
+  const calls = [];
+  const mocks = { async fetch(url, options) { calls.push(options); return { ok: true }; } };
+  const { handler } = load('../station/server.js', sync, mocks);
+  const body = JSON.stringify({ savedAt, tonight });
+  assert.equal((await request(handler, 'GET', '/')).code, 401);
+  for (const method of ['PUT', 'POST']) {
+    for (const authorization of ['', 'Bearer fixture', 'Basic wrong']) {
+      assert.equal((await request(handler, method, '/api/state', body, { ...headers, authorization })).code, 401);
+    }
+    assert.equal((await request(handler, method, '/api/state', body, { authorization: headers.authorization })).code, 415);
+  }
+  const missing = load('../station/server.js', { ...sync, STATION_TOKEN: '' }, mocks);
+  assert.equal((await request(missing.handler, 'PUT', '/api/state', body, headers)).code, 503);
+  assert.equal(calls.length, 0);
+  assert.equal(String((await request(handler, 'GET', '/api/state', '', headers)).text), '{}');
+});
+
+test('station rejects invalid state before saving', async () => {
+  const { handler } = load('../station/server.js', {});
+  for (const body of ['null', '[]', 'false', ...[{ moonPoints: -1 }, { moonPoints: 65536 }, { moonPoints: 1.5 },
+    { moonFull: 1 }, { year: '2027' }].map(fields => JSON.stringify({ savedAt, tonight: { ...tonight, ...fields } }))]) {
+    assert.equal((await request(handler, 'POST', '/api/state', body)).code, 400);
+  }
+});
+
+test('off-season and wrong-year saves stay local', async () => {
+  const calls = [];
+  const { handler } = load('../station/server.js', sync, { async fetch() { calls.push(1); return { ok: true }; } });
+  for (const [y, when] of [[year, year + '-11-01T06:00:00Z'], [year - 1, (year - 1) + '-10-31T22:00:00Z'], [year - 1, savedAt]]) {
+    const body = JSON.stringify({ savedAt: when, tonight: { ...tonight, year: y } });
+    assert.equal((await request(handler, 'POST', '/api/state', body, headers)).code, 200);
+    assert.equal(String((await request(handler, 'GET', '/api/state', '', headers)).text), body);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('station only pushes selected totals when configured', async () => {
   const calls = [];
   const mocks = { async fetch(url, options) { calls.push(options); return { ok: true }; } };
-  const tonight = { year: 2027, moonPoints: 8, moonFull: false };
-  const savedAt = '2027-10-31T22:00:00Z';
-  for (const env of [{}, { BEACON_URL: 'https://example.invalid/api/beacon/station', BEACON_TOKEN: 'fixture' }]) {
+  for (const env of [{}, sync]) {
     const { handler } = load('../station/server.js', env, mocks);
-    const r = await request(handler, 'PUT', '/api/state', JSON.stringify({ savedAt, tonight: { ...tonight, tier: [] } }));
+    const r = await request(handler, 'PUT', '/api/state', JSON.stringify({ savedAt, tonight: { ...tonight, tier: [] } }), env === sync ? headers : {});
     assert.equal(r.code, 200);
     assert.equal(calls.length, env.BEACON_URL ? 1 : 0);
   }
@@ -77,7 +124,6 @@ test('station only pushes selected totals when configured', async () => {
 });
 
 test('Beacon accepts authenticated Halloween totals and reports freshness', async () => {
-  const year = Number(new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: 'America/Chicago' }).format(new Date()));
   const savedAt = year + '-10-31T23:00:00Z';
   const post = (handler, authorization, when = savedAt, moonPoints = 9) => request(handler, 'POST', '/api/beacon/station',
     JSON.stringify({ savedAt: when, tonight: { year, moonPoints, moonFull: true } }), { authorization });
