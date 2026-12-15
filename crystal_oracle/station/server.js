@@ -91,9 +91,9 @@ function readBody(req, max = 256 * 1024) {
   });
 }
 
-// Optional HomeServ sync. Each eligible save sends a snapshot, so the next save covers a missed update.
+// After rehearsals, reset tonight and set BEACON_LIVE_YEAR to the event year before restarting.
 async function pushBeacon({ savedAt, tonight }) {
-  if (!syncEnabled) return;
+  if (!syncEnabled || process.env.BEACON_LIVE_YEAR !== String(tonight.year)) return;
   const { year, moonPoints, moonFull } = tonight;
   const zone = { timeZone: 'America/Chicago', year: 'numeric' };
   if (year !== Number(new Intl.DateTimeFormat('en-US', zone).format(new Date()))) return;

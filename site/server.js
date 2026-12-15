@@ -249,7 +249,7 @@ function stationApi(req, res) {
       const b = loadBeacon();
       const t = st && st.tonight;
       if (!t || typeof st.savedAt !== 'string' || !Number.isInteger(t.moonPoints) ||
-          t.moonPoints < 0 || typeof t.moonFull !== 'boolean' || !mergeStation(b, st)) {
+          t.moonPoints < 0 || t.moonPoints > 0xFFFF || typeof t.moonFull !== 'boolean' || !mergeStation(b, st)) {
         sendJson(res, 400, {}); return;
       }
       saveBeacon(b);
@@ -262,8 +262,8 @@ function loadBeacon() {
   const year = seasonYear();
   let b = readJson(path.join(DATA_DIR, 'beacon.json'), {});
   if (!b || b.year !== year) b = { year, sparks: 0, plays: 0, station: 0, porchLit: false, litAt: null };
-  // the station's travelers (and its finale), counted only from its Halloween-night state
-  mergeStation(b, readJson(STATION_STATE, null));
+  // Only standalone sites read local counters. Synced sites must skip rehearsal saves.
+  if (!process.env.BEACON_TOKEN) mergeStation(b, readJson(STATION_STATE, null));
   return b;
 }
 function beaconView(b) {
