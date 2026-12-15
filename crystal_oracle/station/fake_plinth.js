@@ -252,13 +252,20 @@ function wsSend(sock, opcode, payload) {
   sock.write(Buffer.concat([hdr, payload]));
 }
 
+function authorized(req) {
+  const token = process.env.LINK_TOKEN;
+  return token && req.method === 'GET' && req.url === '/?token=' + encodeURIComponent(token);
+}
+
 const server = http.createServer((req, res) => {
+  if (!authorized(req)) { res.writeHead(403); res.end(); return; }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ plinth: 'fake-plinth', fw: 130, board: 'node', readerOk: true, tagPresent: !!tag,
                            uid: tag ? hex(tag.uid) : '', clients: clients.size, standalone, uptimeMs: Math.round(process.uptime() * 1000),
                            placed: stat.placed, writes: stat.writes }));
 });
 server.on('upgrade', (req, sock) => {
+  if (!authorized(req)) { sock.destroy(); return; }
   const key = req.headers['sec-websocket-key'];
   if ((req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key) { sock.destroy(); return; }
   const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
@@ -290,7 +297,7 @@ server.on('upgrade', (req, sock) => {
   const gone = () => { if (clients.delete(sock)) log(`ws: browser gone (${clients.size} open)`); };
   sock.on('close', gone); sock.on('error', gone); sock.on('end', gone);
 });
-server.listen(PORT, '0.0.0.0', () => log(`fake plinth: ws://127.0.0.1:${PORT}/  (status: http://127.0.0.1:${PORT}/)  type "fresh", "ours", "lift", ...`));
+server.listen(PORT, '0.0.0.0', () => log(`fake plinth: ws://127.0.0.1:${PORT}/  (requires LINK_TOKEN)  type "fresh", "ours", "lift", ...`));
 server.on('error', e => { console.error(`cannot listen on ${PORT}: ${e.message} (set FAKE_PLINTH_PORT, or run as admin for 81)`); process.exit(1); });
 
 setInterval(() => {

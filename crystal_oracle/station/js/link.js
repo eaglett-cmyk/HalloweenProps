@@ -26,7 +26,7 @@ const ONLINE_MS = 3000, PING_MS = 1000, WRITE_RESEND_MS = 250, WRITE_GIVEUP_MS =
 const SIM_UID0 = 0xF5;
 
 let s_group = 1;
-let s_addr = '';
+let s_addr = '', s_token = '';
 let s_sock = null, s_wantOpen = false, s_reconnectTimer = 0, s_backoffMs = 1000;
 let s_seq = 0, s_reqId = 1;
 let s_lastHeardMs = 0, s_wasOnline = false, s_pktIn = 0, s_pktOut = 0;
@@ -118,7 +118,11 @@ function openSocket() {
   s_state = 'connecting';
   s_sentAck = false;
   let sock;
-  try { sock = new WebSocket(url); } catch (e) { s_lastErr = String(e.message || e); s_state = 'closed'; scheduleReconnect(); return; }
+  try {
+    const target = new URL(url);
+    target.search = '?token=' + encodeURIComponent(s_token);
+    sock = new WebSocket(target.href);
+  } catch { s_lastErr = 'invalid plinth address'; s_state = 'closed'; scheduleReconnect(); return; }
   sock.binaryType = 'arraybuffer';
   s_sock = sock;
   sock.onopen = () => {
@@ -229,7 +233,7 @@ function service() {
 
 // ---------------------------------------------------------------- public API
 export const link = {
-  begin(addr, group = 1) { s_group = group; this.connect(addr); },
+  begin(addr, group = 1, token = '') { s_group = group; s_token = token; this.connect(addr); },
   connect(addr) {
     s_addr = addr;
     s_wantOpen = !!wsUrl(addr);

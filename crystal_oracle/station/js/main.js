@@ -113,7 +113,9 @@ async function start() {
   vlog.event(`sound at start: ${audio.engine()}, context ${audio.state()}, rate ${audio.sampleRate ? audio.sampleRate() : '?'}, volume ${cfg.volume}`);
   await fullscreen();
   keepAwake();
-  link.begin(cfg.plinth, cfg.group);
+  const token = document.getElementById('plinth-token');
+  link.begin(cfg.plinth, cfg.group, token.value.trim());
+  token.value = '';
   // the attract loop + the sfx + the music beds first, so the first seconds are complete
   const core = [media.findVisual('attract').path, media.findVisual('absorb').path].filter(Boolean);
   setStatus('Loading the attract loop...');

@@ -45,8 +45,8 @@ class CDP {
 
 (async () => {
   const errors = [];
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181' });
-  const server = start('server', ['server.js'], { STATION_PORT: '8460' });
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181', LINK_TOKEN: 'fixture' });
+  const server = start('server', ['server.js'], { STATION_PORT: '8460', BEACON_URL: '' });
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9333', `--window-size=${VW},${VH}`, '--autoplay-policy=no-user-gesture-required',
@@ -70,7 +70,7 @@ class CDP {
     for (let i = 0; i < 40; i++) { if (await cdp.eval(`!document.getElementById('start-btn').disabled`)) break; await sleep(250); }
     log('status:', await cdp.eval(`document.getElementById('start-status').textContent`));
     await cdp.shot('00-boot');
-    await cdp.eval(`document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
+    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
     for (let i = 0; i < 120; i++) { if (await cdp.eval(`document.getElementById('start').classList.contains('hidden')`)) break; await sleep(250); }
     log('started; status:', await cdp.eval(`document.getElementById('start-status').textContent`));
     await sleep(2500);

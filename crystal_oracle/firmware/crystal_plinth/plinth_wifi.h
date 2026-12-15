@@ -215,6 +215,12 @@ static size_t headerValue(const char *req, const char *name, const char **val) {
 
 static void finishHandshake(WsClient &c) {
   c.hs[c.hsLen] = 0;
+  static_assert(sizeof(LINK_TOKEN) > 1, "Set LINK_TOKEN in wifi_secrets.h");
+  static const char request[] = "GET /?token=" LINK_TOKEN " HTTP/";
+  if (strncmp(c.hs, request, sizeof(request) - 1) != 0) {
+    closeClient(c, "bad link token");
+    return;
+  }
   const char *key = nullptr, *upg = nullptr;
   const size_t keyLen = headerValue(c.hs, "Sec-WebSocket-Key", &key);
   const size_t upgLen = headerValue(c.hs, "Upgrade", &upg);

@@ -228,17 +228,42 @@ function writeJson(file, obj) {
   fs.renameSync(tmp, file);
 }
 
+function mergeStation(b, st) {
+  const t = st && st.tonight;
+  const date = new Date(st && st.savedAt);
+  if (!t || t.year !== b.year || !Number.isFinite(date.getTime()) ||
+      chicagoDate(date) !== b.year + '-10-31') return false;
+  b.station = Math.max(b.station | 0, t.moonPoints | 0);
+  if (t.moonFull) b.porchLit = true;
+  if (!b.stationUpdatedAt || date > new Date(b.stationUpdatedAt)) b.stationUpdatedAt = st.savedAt;
+  return true;
+}
+
+function stationApi(req, res) {
+  const token = process.env.BEACON_TOKEN;
+  if (!token || req.headers.authorization !== 'Bearer ' + token) { sendJson(res, 403, {}); return; }
+  readBody(req, res, 1024, body => {
+    let st;
+    try { st = JSON.parse(body); } catch { sendJson(res, 400, {}); return; }
+    try {
+      const b = loadBeacon();
+      const t = st && st.tonight;
+      if (!t || typeof st.savedAt !== 'string' || !Number.isInteger(t.moonPoints) ||
+          t.moonPoints < 0 || typeof t.moonFull !== 'boolean' || !mergeStation(b, st)) {
+        sendJson(res, 400, {}); return;
+      }
+      saveBeacon(b);
+      sendJson(res, 200, { ok: true });
+    } catch { sendJson(res, 500, {}); }
+  });
+}
+
 function loadBeacon() {
   const year = seasonYear();
   let b = readJson(path.join(DATA_DIR, 'beacon.json'), {});
   if (!b || b.year !== year) b = { year, sparks: 0, plays: 0, station: 0, porchLit: false, litAt: null };
   // the station's travelers (and its finale), counted only from its Halloween-night state
-  const st = readJson(STATION_STATE, null);
-  const t = st && st.tonight;
-  if (t && t.year === year && st.savedAt && chicagoDate(new Date(st.savedAt)) === `${year}-10-31`) {
-    b.station = Math.max(b.station | 0, t.moonPoints | 0);
-    if (t.moonFull) b.porchLit = true;
-  }
+  mergeStation(b, readJson(STATION_STATE, null));
   return b;
 }
 function beaconView(b) {
@@ -246,7 +271,8 @@ function beaconView(b) {
   const total = web + (b.station | 0) * STATION_SPARKS;
   return { year: b.year, sparks: total, goal: BEACON_GOAL, lit: total >= BEACON_GOAL || !!b.porchLit,
            porchLit: !!b.porchLit, litAt: b.litAt || null, web, webMax: WEB_MAX, webFull: web >= WEB_MAX,
-           travelers: b.station | 0, plays: b.plays | 0, milestones: MILESTONES, award: AWARD };
+           travelers: b.station | 0, stationUpdatedAt: b.stationUpdatedAt || null,
+           plays: b.plays | 0, milestones: MILESTONES, award: AWARD };
 }
 function saveBeacon(b) {
   const v = beaconView(b);
@@ -412,6 +438,7 @@ function handle(req, res) {
     try { p = new URL(req.url, 'http://x').pathname; } catch { p = ''; }
     const pm = p.match(/^\/api\/crystal\/([0-9a-fA-F]{8})\/nickname$/);
     if (pm) { nicknameApi(pm[1].toLowerCase(), req, res); return; }
+    if (p === '/api/beacon/station') { stationApi(req, res); return; }
     if (p === '/api/beacon/sparks') { sparksApi(req, res); return; }
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

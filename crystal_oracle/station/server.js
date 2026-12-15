@@ -87,6 +87,21 @@ function readBody(req, max = 256 * 1024) {
   });
 }
 
+// Optional HomeServ sync. Each save sends a snapshot, so the next save covers a missed update.
+async function pushBeacon({ savedAt, tonight }) {
+  const { BEACON_URL, BEACON_TOKEN } = process.env;
+  if (!BEACON_URL || !BEACON_URL.startsWith('https://') || !BEACON_TOKEN || !tonight) return;
+  const { year, moonPoints, moonFull } = tonight;
+  try {
+    const res = await fetch(BEACON_URL, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + BEACON_TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ savedAt, tonight: { year, moonPoints, moonFull } }),
+    });
+    if (!res.ok) console.warn('Beacon update rejected:', res.status);
+  } catch { console.warn('Beacon update failed'); }
+}
+
 async function handler(req, res) {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { send(res, 400, 'bad url'); return; }
@@ -133,6 +148,7 @@ async function handler(req, res) {
         fs.mkdirSync(STATE_DIR, { recursive: true });
         fs.writeFileSync(file + '.tmp', body);
         fs.renameSync(file + '.tmp', file);
+        void pushBeacon(incoming);
         send(res, 200, '{"ok":true}', 'application/json; charset=utf-8');
       } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
       return;

@@ -31,8 +31,8 @@ class CDP {
 }
 const errors = [];
 (async () => {
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181' });
-  const server = start('server', ['server.js'], { STATION_PORT: '8460' });
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181', LINK_TOKEN: 'fixture' });
+  const server = start('server', ['server.js'], { STATION_PORT: '8460', BEACON_URL: '' });
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9334', '--window-size=1100,760', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--disable-gpu', '--mute-audio', `--user-data-dir=${path.join(OUT, 'profile2')}`, 'about:blank'], { stdio: 'ignore' });
@@ -44,7 +44,7 @@ const errors = [];
     await cdp.send('Page.navigate', { url: 'http://127.0.0.1:8460/' });
     for (let i = 0; i < 60; i++) { await sleep(250); if (await cdp.eval(`!document.getElementById('start-btn').disabled`).catch(() => false)) break; }
     if (process.env.AUDIO_MEDIA) await cdp.eval(`localStorage.setItem('station.audioMedia', 'true'); true`);
-    await cdp.eval(`document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
+    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
     for (let i = 0; i < 120; i++) { if (await cdp.eval(`document.getElementById('start').classList.contains('hidden')`)) break; await sleep(250); }
     await sleep(2500);
     log('audio engine:', await cdp.eval(`window.station.audio.engine() + ' music=' + window.station.audio.musicPlaying() + ' voiceBusy=' + window.station.audio.voiceBusy()`));
