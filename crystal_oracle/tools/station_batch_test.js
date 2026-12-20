@@ -39,6 +39,8 @@ class CDP {
 }
 const errors = [];
 (async () => {
+  let cdp;
+  const waitFor = async (expr, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await cdp.eval(expr).catch(() => false)) return; await sleep(250); } throw new Error(`timed out after ${ms} ms waiting for ${what}`); };
   const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture' });
   const server = start('server', ['server.js'], ISOLATED_ENV);
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
@@ -48,7 +50,6 @@ const errors = [];
     plinth.kill(); server.kill(); cleanTmp(); process.exit(1);
   }
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9334', '--window-size=1100,760', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--disable-gpu', '--mute-audio', `--user-data-dir=${path.join(OUT, 'profile2')}`, 'about:blank'], { stdio: 'ignore' });
-  let cdp;
   try {
     let targets; for (let i = 0; i < 40 && !targets; i++) { try { targets = await getJson('http://127.0.0.1:9334/json'); } catch { await sleep(250); } }
     cdp = new CDP(targets.find(t => t.type === 'page').webSocketDebuggerUrl); await cdp.ready;
@@ -61,7 +62,11 @@ const errors = [];
     await sleep(2500);
     log('audio engine:', await cdp.eval(`window.station.audio.engine() + ' music=' + window.station.audio.musicPlaying() + ' voiceBusy=' + window.station.audio.voiceBusy()`));
     say('fresh'); await sleep(4000); log('during awaken: voiceBusy=', await cdp.eval(`window.station.audio.voiceBusy() + ' level=' + window.station.audio.voiceLevel() + ' remaining=' + window.station.audio.voiceRemainingMs()`)); say('lift'); await sleep(22000);
-    await cdp.eval(`window.station.show.requestService(); true`); await sleep(1200);
+    // The first-visit show can run past any fixed wait, and the host menu only opens once the show
+    // is back in attract: ask for it, then wait for its tabs to exist.
+    await cdp.eval(`window.station.show.requestService(); true`);
+    await waitFor(`!!document.querySelector('#service .tab')`, 120000, 'the host menu to open');
+    log('host menu open; show state:', await cdp.eval(`JSON.stringify(window.station.show.state())`));
     await cdp.eval(`[...document.querySelectorAll('#service .tab')].find(b => b.textContent === 'Crystals').click(); true`); await sleep(400);
     await cdp.eval(`[...document.querySelectorAll('#service .batch .btn.colour')][1].click(); true`); await sleep(200);   // colour 2
     await cdp.eval(`[...document.querySelectorAll('#service .batch .btn')].find(b => b.textContent === 'Start batch').click(); true`); await sleep(400);

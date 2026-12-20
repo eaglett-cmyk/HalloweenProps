@@ -1192,6 +1192,9 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
   screenshots, 0 page errors) and `state/state.json` + `logs/` are unchanged afterwards.
 - **`station_batch_test.js` fails, and did before this change** (the committed version fails the same way):
   the *Crystals* tab is not found 22 s after the fresh crystal is lifted. Not fixed here.
+  **Fixed the same day:** the test asked for the host menu after a fixed 22 s, but the first-visit show runs longer and
+  the menu only opens back in attract — it now asks, then waits (up to 2 min) for the menu's tabs. Passes: 3 provisioned,
+  0 failed, 0 page errors. A test-only change; the station code was fine.
 - **MEDIUM — `/api/log`** is now behind the station login when Beacon sync is on, and needs
   `Content-Type: application/json` there (same rules as `/api/state`). `tools/station_sync.test.js` = 12 tests.
 - **MEDIUM — link token characters.** The firmware compares the raw `LINK_TOKEN` with the request line while
