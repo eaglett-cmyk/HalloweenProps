@@ -1181,3 +1181,26 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
 - ~~Outside-skull button as a 2nd trigger~~ — **done 2026-06-25.**
 - **(Optional, WiFi):** NTP auto-year (drop the manual `EVENT_YEAR` bump), per-visit logging,
   or a live web leaderboard — board supports it; not wired up yet.
+
+## 2026-12-20 — fixes from the nightly Codex review (station tests, /api/log, plinth Wi-Fi) — uncommitted, plinth NOT reflashed
+
+- **HIGH — the headless tests wrote into the real station.** `tools/station_e2e.js` and
+  `tools/station_batch_test.js` started `station/server.js` on :8460 with the real `state/` and `logs/`
+  (forced meter, finale, fake visits). `server.js` now takes `STATION_STATE_DIR` / `STATION_LOG_DIR`; both tests
+  use a temporary folder, their own ports (e2e 8462 + plinth 8182, batch 8463 + 8183; `E2E_*` / `BATCH_*` env
+  to change), switch Beacon sync off, and stop if their server did not start. Checked: e2e passes (24
+  screenshots, 0 page errors) and `state/state.json` + `logs/` are unchanged afterwards.
+- **`station_batch_test.js` fails, and did before this change** (the committed version fails the same way):
+  the *Crystals* tab is not found 22 s after the fresh crystal is lifted. Not fixed here.
+- **MEDIUM — `/api/log`** is now behind the station login when Beacon sync is on, and needs
+  `Content-Type: application/json` there (same rules as `/api/state`). `tools/station_sync.test.js` = 12 tests.
+- **MEDIUM — link token characters.** The firmware compares the raw `LINK_TOKEN` with the request line while
+  the app percent-encodes it, so `+ / =` could never match on the real plinth. Now one rule everywhere: letters,
+  digits, `-`, `_` only — `plinth_wifi.h` refuses to compile otherwise, `fake_plinth.js` refuses to start, the
+  start screen says so.
+- **MEDIUM — a new connection dropped a working browser before showing the token.** `plinth_wifi.h` now has
+  `WS_MAX_CLIENTS + WS_PENDING` slots: a newcomer only ever takes a free slot or one still in its handshake; the
+  oldest connected browser is replaced only after the newcomer's token and upgrade are accepted.
+- Compile-checked with arduino-cli (`esp32:esp32:esp32`, `-DPLINTH_LINK_WIFI=1`, a temp copy with a test
+  token): builds, 76 % flash. **The real `firmware/crystal_plinth/wifi_secrets.h` has no `LINK_TOKEN` yet**, so
+  the Wi-Fi build fails until one is added (see `wifi_secrets.example.h`). Never run on the real plinth.

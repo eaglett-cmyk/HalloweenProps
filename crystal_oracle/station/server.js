@@ -4,6 +4,7 @@
 //   node server.js                      -> http://<this PC>:8460/   (all interfaces, so the iPad can reach it)
 //   STATION_PORT=8461 node server.js    -> another port
 //   STATION_ASSETS=D:\oracle node ...   -> serve the assets from a TF card instead of ../sd_card/oracle
+//   STATION_STATE_DIR / STATION_LOG_DIR -> keep counters / logs somewhere other than ./state and ./logs (tests)
 //
 // Routes
 //   /                      the app (index.html, style.css, js/*)
@@ -25,10 +26,12 @@ const ROOT = __dirname;
 const IPAD_ASSETS = path.join(ROOT, '..', 'sd_card_ipad', 'oracle');
 const ASSETS = path.resolve(process.env.STATION_ASSETS ||
   (fs.existsSync(path.join(IPAD_ASSETS, 'clips')) ? IPAD_ASSETS : path.join(ROOT, '..', 'sd_card', 'oracle')));
-const STATE_DIR = path.join(ROOT, 'state');
+// STATION_STATE_DIR / STATION_LOG_DIR: where the counters and visit logs live. The tests point both
+// at a temporary folder so a test run can never touch the real station's state or logs.
+const STATE_DIR = path.resolve(process.env.STATION_STATE_DIR || path.join(ROOT, 'state'));
 const SITE_BEACON = path.resolve(process.env.SITE_BEACON || path.join(ROOT, '..', '..', 'site', 'data', 'beacon.json'));
 const WEB_MAX = 100;   // the site's cap on web sparks (site/server.js WEB_MAX)
-const LOG_DIR = path.join(ROOT, 'logs');
+const LOG_DIR = path.resolve(process.env.STATION_LOG_DIR || path.join(ROOT, 'logs'));
 const PORT = Number(process.env.STATION_PORT || 8460);
 
 // A synced station uses HTTP Basic (station / STATION_TOKEN). Keep BEACON_TOKEN server-side.
@@ -113,7 +116,7 @@ async function handler(req, res) {
   const p = decodeURIComponent(url.pathname);
 
   if (p === '/health') { send(res, 200, 'ok'); return; }
-  if (syncEnabled && (p === '/' || p === '/index.html' || p === '/api/state')) {
+  if (syncEnabled && (p === '/' || p === '/index.html' || p === '/api/state' || p === '/api/log')) {
     if (!STATION_TOKEN) { send(res, 503, 'Set STATION_TOKEN before enabling Beacon sync'); return; }
     if (req.headers.authorization !== 'Basic ' + Buffer.from('station:' + STATION_TOKEN).toString('base64')) {
       send(res, 401, 'Station login required', 'text/plain', { 'WWW-Authenticate': 'Basic realm="Station"' });
@@ -190,6 +193,10 @@ async function handler(req, res) {
   }
 
   if (p === '/api/log' && req.method === 'POST') {
+    // Same rule as /api/state: browser sign-in is automatic, so a cross-origin form must not get through.
+    if (syncEnabled && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+      send(res, 415, 'expected JSON'); return;
+    }
     try {
       const { file, line } = JSON.parse(await readBody(req));
       if (!/^[a-z0-9_]+\.(csv|log)$/i.test(file || '') || typeof line !== 'string') throw new Error('bad request');

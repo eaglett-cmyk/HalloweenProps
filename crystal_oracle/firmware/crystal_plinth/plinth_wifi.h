@@ -60,7 +60,8 @@
   #define WS_PORT 81
 #endif
 #define WS_MAX_CLIENTS   2            // browsers connected at once (the iPad + a laptop watching)
-#define WS_RX_MAX        512          // largest WebSocket payload accepted (WRITE_REQ is 112 bytes)
+#define WS_PENDING       1            // one more socket slot, only ever for a connection still in its handshake
+#define WS_RX_MAX        512         // largest WebSocket payload accepted (WRITE_REQ is 112 bytes)
 #define WS_HS_MAX        900          // largest HTTP upgrade request accepted
 #define WS_HS_TIMEOUT_MS 3000         // a socket that hasn't finished its handshake by then is dropped
 #define WS_RX_TIMEOUT_MS 6000         // an open socket silent this long (no PING) is dropped (TCP half-open)
@@ -85,7 +86,7 @@ struct WsClient {
 };
 
 static WiFiServer s_server(WS_PORT);
-static WsClient   s_cl[WS_MAX_CLIENTS];
+static WsClient   s_cl[WS_MAX_CLIENTS + WS_PENDING];
 static bool       s_serverUp = false;
 static bool       s_mdnsUp = false;
 static bool       s_wasConnected = false;
@@ -213,9 +214,29 @@ static size_t headerValue(const char *req, const char *name, const char **val) {
   return 0;
 }
 
+// The token is compared with the raw request line, and the station app percent-encodes it
+// (link.js encodeURIComponent). Letters, digits, - and _ are the same either way; any other
+// character (+ / = ...) would arrive as %XX and never match, so it is refused at compile time.
+static constexpr bool tokenUrlSafe(const char *s) {
+  return *s == 0 ? true
+       : (((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '-' || *s == '_')
+          && tokenUrlSafe(s + 1));
+}
+
+static uint8_t clients();   // defined with the sketch's link API below
+
+// The connected (handshake finished) browser that has been here longest, or nullptr.
+static WsClient *oldestOpen() {
+  WsClient *o = nullptr;
+  for (WsClient &c : s_cl)
+    if (c.used && c.open && (!o || (int32_t)(c.sinceMs - o->sinceMs) < 0)) o = &c;
+  return o;
+}
+
 static void finishHandshake(WsClient &c) {
   c.hs[c.hsLen] = 0;
   static_assert(sizeof(LINK_TOKEN) > 1, "Set LINK_TOKEN in wifi_secrets.h");
+  static_assert(tokenUrlSafe(LINK_TOKEN), "LINK_TOKEN in wifi_secrets.h may only hold letters, digits, - and _");
   static const char request[] = "GET /?token=" LINK_TOKEN " HTTP/";
   if (strncmp(c.hs, request, sizeof(request) - 1) != 0) {
     closeClient(c, "bad link token");
@@ -246,6 +267,12 @@ static void finishHandshake(WsClient &c) {
                           "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                           "Sec-WebSocket-Accept: %s\r\n\r\n", acc);
   if (c.sock.write((const uint8_t *)resp, (size_t)rl) != (size_t)rl) { closeClient(c, "handshake write failed"); return; }
+  // Only now - token checked, upgrade answered - may this browser push another one out: when
+  // WS_MAX_CLIENTS are already connected the one that has been here longest makes room.
+  if (clients() >= WS_MAX_CLIENTS) {
+    WsClient *old = oldestOpen();
+    if (old) { closeClient(*old, "replaced by a new connection"); s_dropped++; }
+  }
   c.open = true;
   c.fLen = 0;
   c.lastRxMs = millis();
@@ -378,17 +405,21 @@ static void service(uint32_t now) {
     return;
   }
   if (!s_serverUp) return;
-  // new connections (the oldest socket is replaced when all slots are taken)
+  // New connections. A connected browser is never dropped for a socket that has not shown the
+  // token yet (it used to be: any device on the Wi-Fi could knock the show's iPad off just by
+  // connecting). The newcomer takes a free slot, else the slot of the oldest socket still in its
+  // handshake; there is always one such slot because at most WS_MAX_CLIENTS of the
+  // WS_MAX_CLIENTS + WS_PENDING slots are connected browsers (see finishHandshake).
   while (s_server.hasClient()) {
     WiFiClient nc = s_server.accept();
     if (!nc) break;
     WsClient *slot = nullptr;
     for (WsClient &c : s_cl) if (!c.used) { slot = &c; break; }
     if (!slot) {
-      slot = &s_cl[0];
-      for (WsClient &c : s_cl) if (c.sinceMs < slot->sinceMs) slot = &c;
-      closeClient(*slot, "replaced by a new connection");
-      s_dropped++;
+      for (WsClient &c : s_cl)
+        if (!c.open && (!slot || (int32_t)(c.sinceMs - slot->sinceMs) < 0)) slot = &c;
+      if (!slot) { nc.stop(); s_dropped++; continue; }
+      closeClient(*slot, "handshake slot reused");
     }
     nc.setNoDelay(true);
     slot->sock = nc;

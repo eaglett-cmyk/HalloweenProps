@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // station_e2e.js - drives the station web app end to end in headless Chrome without hardware:
-// starts station/fake_plinth.js (:8181) and station/server.js (:8460), opens the app over CDP,
+// starts station/fake_plinth.js (:8182) and its OWN station/server.js (:8462, state + logs in a
+// temporary folder - never the real station's), opens the app over CDP,
 // taps "begin", places crystals of every kind through the fake plinth, screenshots along the
 // way, and reports console errors. Dependency-free (node >= 22 for the global WebSocket).
 //
@@ -18,6 +19,15 @@ const KEEP = process.argv.includes('--keep');
 // viewport: E2E_SIZE=WxH (default 1180x820 = the iPad Air A2316 in landscape, CSS px)
 const [VW, VH] = (process.env.E2E_SIZE || '1180x820').split('x').map(Number);
 fs.mkdirSync(OUT, { recursive: true });
+// ISOLATION: this test forces the meter, triggers the finale and writes visits. It must never do
+// that to the real station, so its server gets its own port (not the station's 8460) and a
+// throw-away folder for state/ and logs/, and Beacon sync is switched off whatever the shell has set.
+const STATION_PORT = Number(process.env.E2E_STATION_PORT || 8462);
+const PLINTH_PORT = Number(process.env.E2E_PLINTH_PORT || 8182);
+const TMP = fs.mkdtempSync(path.join(require('os').tmpdir(), 'station-e2e-'));
+const ISOLATED_ENV = { STATION_PORT: String(STATION_PORT), STATION_STATE_DIR: path.join(TMP, 'state'), STATION_LOG_DIR: path.join(TMP, 'logs'),
+  BEACON_URL: '', BEACON_TOKEN: '', BEACON_LIVE_YEAR: '', STATION_TOKEN: '' };
+const cleanTmp = () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {} };
 const logLines = [];
 const log = (...a) => { const s = `${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`; console.log(s); logLines.push(s); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -45,10 +55,16 @@ class CDP {
 
 (async () => {
   const errors = [];
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181', LINK_TOKEN: 'fixture' });
-  const server = start('server', ['server.js'], { STATION_PORT: '8460', BEACON_URL: '' });
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture' });
+  const server = start('server', ['server.js'], ISOLATED_ENV);
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
+  // a child that could not start (port taken) must stop the test: the page would otherwise be
+  // whatever else answers on that port
+  if (plinth.exitCode !== null || server.exitCode !== null) {
+    log('E2E FAILED: the test server or fake plinth did not start (port in use? set E2E_STATION_PORT / E2E_PLINTH_PORT)');
+    plinth.kill(); server.kill(); cleanTmp(); process.exit(1);
+  }
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9333', `--window-size=${VW},${VH}`, '--autoplay-policy=no-user-gesture-required',
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', `--user-data-dir=${path.join(OUT, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
   let cdp;
@@ -65,12 +81,12 @@ class CDP {
       if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') { log(`[page.log] ${m.params.entry.text} ${m.params.entry.url || ''}`); errors.push(m.params.entry.text); }
     });
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: 1, mobile: false });
-    await cdp.send('Page.navigate', { url: 'http://127.0.0.1:8460/' });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${STATION_PORT}/` });
     await sleep(1500);
     for (let i = 0; i < 40; i++) { if (await cdp.eval(`!document.getElementById('start-btn').disabled`)) break; await sleep(250); }
     log('status:', await cdp.eval(`document.getElementById('start-status').textContent`));
     await cdp.shot('00-boot');
-    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
+    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:${PLINTH_PORT}'; document.getElementById('start-btn').click(); true`);
     for (let i = 0; i < 120; i++) { if (await cdp.eval(`document.getElementById('start').classList.contains('hidden')`)) break; await sleep(250); }
     log('started; status:', await cdp.eval(`document.getElementById('start-status').textContent`));
     await sleep(2500);
@@ -135,7 +151,8 @@ class CDP {
     log('E2E FAILED:', e.stack || e);
     errors.push(String(e));
   } finally {
-    if (!KEEP) { try { chrome.kill(); } catch {} plinth.kill(); server.kill(); }
+    if (!KEEP) { try { chrome.kill(); } catch {} plinth.kill(); server.kill(); await sleep(300); cleanTmp(); }
+    else log(`--keep: test state + logs stay in ${TMP}`);
     fs.writeFileSync(path.join(OUT, 'log.txt'), logLines.join('\n'));
     log(`done: ${errors.length} page error(s)`);
     errors.forEach(e => log('  ERROR:', e));

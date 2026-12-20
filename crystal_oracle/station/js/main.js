@@ -100,6 +100,12 @@ async function boot() {
 }
 
 async function start() {
+  // The plinth firmware only accepts a link token of letters, digits, - and _ (wifi_secrets.h); anything
+  // else would be percent-encoded in the address and never match it. Say so here instead of failing silently.
+  if (/[^A-Za-z0-9_-]/.test(document.getElementById('plinth-token').value.trim())) {
+    setStatus('Plinth token: letters, digits, - and _ only.');
+    return;
+  }
   startBtn.disabled = true;
   setStatus('Starting...');
   const addr = addrEl.value.trim();

@@ -11,6 +11,14 @@ const STATION = path.join(__dirname, '..', 'station');
 const OUT = path.join(__dirname, '.e2e');
 const CHROME = process.env.CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 fs.mkdirSync(OUT, { recursive: true });
+// ISOLATION (same as station_e2e.js): own ports, a throw-away folder for state/ and logs/, no Beacon
+// sync - a run must never write visits or counters into the real station.
+const STATION_PORT = Number(process.env.BATCH_STATION_PORT || 8463);
+const PLINTH_PORT = Number(process.env.BATCH_PLINTH_PORT || 8183);
+const TMP = fs.mkdtempSync(path.join(require('os').tmpdir(), 'station-batch-'));
+const ISOLATED_ENV = { STATION_PORT: String(STATION_PORT), STATION_STATE_DIR: path.join(TMP, 'state'), STATION_LOG_DIR: path.join(TMP, 'logs'),
+  BEACON_URL: '', BEACON_TOKEN: '', BEACON_LIVE_YEAR: '', STATION_TOKEN: '' };
+const cleanTmp = () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {} };
 const log = (...a) => console.log(`${new Date().toISOString().slice(11, 23)} ${a.join(' ')}`);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function start(name, args, env) {
@@ -31,20 +39,24 @@ class CDP {
 }
 const errors = [];
 (async () => {
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: '8181', LINK_TOKEN: 'fixture' });
-  const server = start('server', ['server.js'], { STATION_PORT: '8460', BEACON_URL: '' });
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture' });
+  const server = start('server', ['server.js'], ISOLATED_ENV);
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
+  if (plinth.exitCode !== null || server.exitCode !== null) {   // port taken: never test against whatever else answers there
+    log('FAILED: the test server or fake plinth did not start (port in use? set BATCH_STATION_PORT / BATCH_PLINTH_PORT)');
+    plinth.kill(); server.kill(); cleanTmp(); process.exit(1);
+  }
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9334', '--window-size=1100,760', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--disable-gpu', '--mute-audio', `--user-data-dir=${path.join(OUT, 'profile2')}`, 'about:blank'], { stdio: 'ignore' });
   let cdp;
   try {
     let targets; for (let i = 0; i < 40 && !targets; i++) { try { targets = await getJson('http://127.0.0.1:9334/json'); } catch { await sleep(250); } }
     cdp = new CDP(targets.find(t => t.type === 'page').webSocketDebuggerUrl); await cdp.ready;
     await cdp.send('Page.enable'); await cdp.send('Runtime.enable');
-    await cdp.send('Page.navigate', { url: 'http://127.0.0.1:8460/' });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${STATION_PORT}/` });
     for (let i = 0; i < 60; i++) { await sleep(250); if (await cdp.eval(`!document.getElementById('start-btn').disabled`).catch(() => false)) break; }
     if (process.env.AUDIO_MEDIA) await cdp.eval(`localStorage.setItem('station.audioMedia', 'true'); true`);
-    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:8181'; document.getElementById('start-btn').click(); true`);
+    await cdp.eval(`document.getElementById('plinth-token').value = 'fixture'; document.getElementById('plinth-addr').value = '127.0.0.1:${PLINTH_PORT}'; document.getElementById('start-btn').click(); true`);
     for (let i = 0; i < 120; i++) { if (await cdp.eval(`document.getElementById('start').classList.contains('hidden')`)) break; await sleep(250); }
     await sleep(2500);
     log('audio engine:', await cdp.eval(`window.station.audio.engine() + ' music=' + window.station.audio.musicPlaying() + ' voiceBusy=' + window.station.audio.voiceBusy()`));
@@ -61,5 +73,5 @@ const errors = [];
     await cdp.eval(`[...document.querySelectorAll('#service .batch .btn')].find(b => b.textContent === 'Stop batch').click(); true`); await sleep(300);
     await cdp.eval(`[...document.querySelectorAll('#service .tab')].find(b => b.textContent === 'Close').click(); true`); await sleep(1000);
   } catch (e) { log('FAILED', e.stack || e); errors.push(String(e)); }
-  finally { try { chrome.kill(); } catch {} plinth.kill(); server.kill(); log(`done: ${errors.length} error(s)`); process.exit(errors.length ? 1 : 0); }
+  finally { try { chrome.kill(); } catch {} plinth.kill(); server.kill(); await sleep(300); cleanTmp(); log(`done: ${errors.length} error(s)`); process.exit(errors.length ? 1 : 0); }
 })();

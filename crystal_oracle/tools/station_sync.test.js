@@ -6,7 +6,7 @@ const path = require('node:path');
 
 // Run the handlers without sockets, real configuration or counter files.
 function load(file, env, mocks = {}) {
-  const files = new Map(mocks.files);
+  const files = mocks.files instanceof Map ? mocks.files : new Map(mocks.files);   // pass a Map to see what was written
   const fs = {
     existsSync: () => false, mkdirSync() {},
     readFile(name, encoding, done) { done(null, files.get(name) || '{}'); },
@@ -15,6 +15,7 @@ function load(file, env, mocks = {}) {
       return files.get(name);
     },
     writeFileSync(name, text) { files.set(name, text); },
+    appendFileSync(name, text) { files.set(name, (files.get(name) || '') + text); },
     renameSync(from, to) { files.set(to, files.get(from)); files.delete(from); },
   };
   const ctx = {
@@ -90,6 +91,31 @@ test('synced state requires station credentials and JSON for both write methods'
   assert.equal((await request(missing.handler, 'PUT', '/api/state', body, headers)).code, 503);
   assert.equal(calls.length, 0);
   assert.equal(String((await request(handler, 'GET', '/api/state', '', headers)).text), '{}');
+});
+
+test('synced station guards the log endpoint like the state endpoint', async () => {
+  const files = [];
+  const { handler } = load('../station/server.js', sync, { files });
+  const body = JSON.stringify({ file: 'visits_2026.csv', line: 'x' });
+  for (const authorization of ['', 'Bearer fixture', 'Basic wrong']) {
+    assert.equal((await request(handler, 'POST', '/api/log', body, { ...headers, authorization })).code, 401);
+  }
+  assert.equal((await request(handler, 'POST', '/api/log', body, { authorization: headers.authorization })).code, 415);
+  assert.equal((await request(handler, 'POST', '/api/log', body, headers)).code, 200);
+  // an unsynced station (rehearsal on the LAN) keeps working without a login
+  assert.equal((await request(load('../station/server.js', {}).handler, 'POST', '/api/log', body)).code, 200);
+});
+
+test('state and logs go to STATION_STATE_DIR / STATION_LOG_DIR when set', async () => {
+  const dir = path.resolve('isolated');
+  const store = new Map();
+  const { handler } = load('../station/server.js', { STATION_STATE_DIR: path.join(dir, 's'), STATION_LOG_DIR: path.join(dir, 'l') }, { files: store });
+  const state = JSON.stringify({ savedAt, tonight });
+  assert.equal((await request(handler, 'PUT', '/api/state', state)).code, 200);
+  assert.equal((await request(handler, 'POST', '/api/log', JSON.stringify({ file: 'events.log', line: 'hello' }))).code, 200);
+  assert.deepEqual([...store.keys()].sort(), [path.join(dir, 'l', 'events.log'), path.join(dir, 's', 'state.json')]);
+  assert.equal(store.get(path.join(dir, 's', 'state.json')), state);
+  assert.equal(store.get(path.join(dir, 'l', 'events.log')), 'hello\n');
 });
 
 test('station rejects invalid state before saving', async () => {

@@ -252,6 +252,12 @@ function wsSend(sock, opcode, payload) {
   sock.write(Buffer.concat([hdr, payload]));
 }
 
+// Same rule as the real plinth (plinth_wifi.h refuses to compile with anything else): a token the
+// fake accepted but the firmware never could would hide a broken setup until the night.
+if (/[^A-Za-z0-9_-]/.test(process.env.LINK_TOKEN || '')) {
+  console.error('LINK_TOKEN may only hold letters, digits, - and _ (the plinth firmware accepts nothing else)');
+  process.exit(1);
+}
 function authorized(req) {
   const token = process.env.LINK_TOKEN;
   return token && req.method === 'GET' && req.url === '/?token=' + encodeURIComponent(token);
