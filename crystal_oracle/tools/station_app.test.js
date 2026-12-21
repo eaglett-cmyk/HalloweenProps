@@ -135,3 +135,26 @@ test('host menu: a practice crystal left on the reader goes when the menu closes
     assert.deepEqual(drain().filter(ev => ev.type === 'Placed'), []);   // the show never plays it
   }
 });
+
+test('a socket the plinth never closed is given up and opened again', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const wait = ms => { for (let i = 0; i < ms; i += 500) { clock += 500; t.mock.timers.tick(500); link.poll(); } };
+  const n = sockets.length;
+  sock.say(hello(false));
+  wait(5000);
+  assert.equal(sockets.length, n);                                 // a short silence is left alone
+  wait(2500);
+  assert.equal(sock.readyState, 3);
+  assert.equal(sockets.length, n + 1);
+  wait(9000);
+  assert.equal(sockets.length, n + 1);                             // a connection attempt gets its full time ...
+  wait(5000);
+  assert.equal(sockets.length, n + 2);                             // ... then the next one, after a pause
+  sock.onclose();                                                  // the first socket's late goodbye changes nothing
+  sock = sockets.at(-1); sock.open(); sock.say(hello(false));
+  wait(1000); sock.say(hello(false));
+  assert.equal(link.state(), 'open');
+  assert.equal(link.online(), true);
+  assert.equal(sockets.length, n + 2);
+  drain();
+});

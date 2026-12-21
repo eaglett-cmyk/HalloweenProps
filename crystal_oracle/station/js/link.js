@@ -1,8 +1,9 @@
 // link.js - where crystals come from: the plinth over a WebSocket (firmware plinth_wifi.h), the
 // same binary packets as the ESP-NOW link (crystal_link.h, LINK-PROTOCOL.md), plus simulated
 // crystals for the host menu. A port of the screen's reader.cpp plinth backend:
-//   * connects to ws://<addr>/ and reconnects by itself; sends HELLO_ACK on connect and a PING
-//     every second (the plinth goes standalone after 3 s without one);
+//   * connects to ws://<addr>/ and reconnects by itself, also when the socket just goes silent (a plinth
+//     that lost power never closes it); sends HELLO_ACK on connect and a PING every second (the plinth
+//     goes standalone after 3 s without one);
 //   * online() = a packet heard in the last 3 s; LinkUp / LinkDown events on each change;
 //   * write(): resent every 250 ms until the WRITE_RESULT with that reqId, WS_NO_TAG after 2 s;
 //   * a lost REMOVED is repaired from HELLO.tagPresent (two heartbeats saying "no tag");
@@ -22,12 +23,14 @@ export const LED = { OFF: 0, IDLE: 1, FLARE: 2, CHARGING: 3, REVEAL: 4, SLEEPY: 
 export const WS = { OK: 0, NO_TAG: 1, WRONG_TAG: 2, WRITE_FAIL: 3, VERIFY_FAIL: 4, BAD_REQUEST: 5 };
 export const statusName = s => ['ok', 'no_tag', 'wrong_tag', 'write_fail', 'verify_fail', 'bad_request'][s] || 'error';
 
+// an open socket silent this long is dead (HELLO comes every second); a new one gets longer, a .local name can take 5 s to resolve
+const SILENT_MS = 6000, CONNECT_MS = 10000;
 const ONLINE_MS = 3000, PING_MS = 1000, WRITE_RESEND_MS = 250, WRITE_GIVEUP_MS = 2000, SCREEN_FW = 130;
 const SIM_UID0 = 0xF5;
 
 let s_group = 1;
 let s_addr = '', s_token = '';
-let s_sock = null, s_wantOpen = false, s_reconnectTimer = 0, s_backoffMs = 1000;
+let s_sock = null, s_sockSeenMs = 0, s_wantOpen = false, s_reconnectTimer = 0, s_backoffMs = 1000;
 let s_seq = 0, s_reqId = 1;
 let s_lastHeardMs = 0, s_wasOnline = false, s_pktIn = 0, s_pktOut = 0;
 let s_tagPresent = false, s_curUid = null, s_curLen = 0;
@@ -124,15 +127,16 @@ function openSocket() {
     sock = new WebSocket(target.href);
   } catch { s_lastErr = 'invalid plinth address'; s_state = 'closed'; scheduleReconnect(); return; }
   sock.binaryType = 'arraybuffer';
-  s_sock = sock;
+  s_sock = sock; s_sockSeenMs = now();
   sock.onopen = () => {
     if (sock !== s_sock) return;
+    s_sockSeenMs = now();
     s_state = 'open'; s_backoffMs = 1000; s_lastErr = '';
     send(pktHelloAck(LT.HELLO_ACK));
     s_sentAck = true;
     console.log(`[link] connected to ${url}`);
   };
-  sock.onmessage = ev => { if (sock === s_sock && ev.data instanceof ArrayBuffer) onPacket(new Uint8Array(ev.data)); };
+  sock.onmessage = ev => { if (sock !== s_sock) return; s_sockSeenMs = now(); if (ev.data instanceof ArrayBuffer) onPacket(new Uint8Array(ev.data)); };
   sock.onerror = () => { if (sock === s_sock) s_lastErr = 'socket error'; };
   sock.onclose = () => {
     if (sock !== s_sock) return;
@@ -223,6 +227,13 @@ function service() {
     s_wasOnline = online;
     post({ type: online ? 'LinkUp' : 'LinkDown' });
     if (online && s_lastLed) send(pktLed(...s_lastLed));
+  }
+  if (s_sock && t - s_sockSeenMs >= (s_state === 'open' ? SILENT_MS : CONNECT_MS)) {
+    console.log(`[link] nothing from the plinth (${s_state}) - trying a new connection`);
+    const dead = s_sock;
+    s_sock = null; s_state = 'closed'; s_lastErr = 'no answer';
+    try { dead.close(); } catch {}
+    scheduleReconnect();
   }
   if (s_sock && s_sock.readyState === 1 && t - s_lastPingMs >= PING_MS) { s_lastPingMs = t; send(pktHelloAck(LT.PING)); }
   for (const [reqId, w] of s_writes) {
