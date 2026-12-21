@@ -219,7 +219,11 @@ function postRemoved(uid, len, why) {
 }
 
 // ---------------------------------------------------------------- housekeeping (called every frame)
-let s_lastPingMs = 0;
+let s_lastPingMs = 0, s_pingTimer = 0;
+function heartbeat() {
+  const t = now();
+  if (s_sock && s_sock.readyState === 1 && t - s_lastPingMs >= PING_MS) { s_lastPingMs = t; send(pktHelloAck(LT.PING)); }
+}
 function service() {
   const t = now();
   const online = s_lastHeardMs > 0 && t - s_lastHeardMs < ONLINE_MS;
@@ -235,7 +239,7 @@ function service() {
     try { dead.close(); } catch {}
     scheduleReconnect();
   }
-  if (s_sock && s_sock.readyState === 1 && t - s_lastPingMs >= PING_MS) { s_lastPingMs = t; send(pktHelloAck(LT.PING)); }
+  heartbeat();
   for (const [reqId, w] of s_writes) {
     if (t - w.firstMs >= WRITE_GIVEUP_MS) { s_writes.delete(reqId); post({ type: 'WriteDone', reqId, status: WS.NO_TAG, failedPage: 0 }); }
     else if (t - w.lastMs >= WRITE_RESEND_MS) { w.lastMs = t; send(w.buf); }
@@ -249,9 +253,11 @@ export const link = {
     s_wantOpen = !!wsUrl(s_addr);
     s_backoffMs = 1000;
     clearTimeout(s_reconnectTimer);
+    clearInterval(s_pingTimer);
+    s_pingTimer = setInterval(heartbeat, PING_MS / 2);   // also while the show is loading something and nobody polls
     openSocket();
   },
-  disconnect() { s_wantOpen = false; clearTimeout(s_reconnectTimer); try { s_sock && s_sock.close(); } catch {} s_sock = null; s_state = 'idle'; },
+  disconnect() { s_wantOpen = false; clearTimeout(s_reconnectTimer); clearInterval(s_pingTimer); try { s_sock && s_sock.close(); } catch {} s_sock = null; s_state = 'idle'; },
   address() { return s_addr; },
   url() { return wsUrl(s_addr); },
   state() { return s_state; },

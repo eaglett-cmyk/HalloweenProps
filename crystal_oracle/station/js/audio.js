@@ -215,8 +215,9 @@ export const audio = {
     if (s_mediaMode || !ctx) return null;
     if (s_decoded.has(path)) { const b = s_decoded.get(path); return b instanceof Promise ? b : b; }
     if (!media.exists(path)) { s_decoded.set(path, null); return null; }
-    const p = media.getBuffer(path).then(ab => ctx.decodeAudioData(ab.slice(0))).then(ab => { s_decoded.set(path, ab); return ab; })
-      .catch(e => { console.warn('audio', path, e.message); vlog.event(`audio: ${path} failed (${e.name || 'Error'}: ${e.message})`); s_decoded.set(path, null); return null; });
+    let loaded = false;
+    const p = media.getBuffer(path).then(ab => { loaded = true; return ctx.decodeAudioData(ab.slice(0)); }).then(ab => { s_decoded.set(path, ab); return ab; })
+      .catch(e => { console.warn('audio', path, e.message); vlog.event(`audio: ${path} failed (${e.name || 'Error'}: ${e.message})`); if (loaded) s_decoded.set(path, null); else s_decoded.delete(path); return null; });   // a failed download may work next time
     s_decoded.set(path, p);
     return p;
   },

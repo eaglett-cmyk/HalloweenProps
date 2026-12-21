@@ -8,10 +8,11 @@ const s_index = { ok: false, assetsOk: false, dirs: { clips: new Set(), voice: n
 const s_buffers = new Map();    // path -> ArrayBuffer | Promise<ArrayBuffer>
 const s_stills = new Map();     // path -> ImageBitmap | 'loading' | 'failed'
 let s_bytesLoaded = 0;
+const FETCH_TIMEOUT_MS = 60000;   // a download that hangs is given up, so the next request can try again
 
 async function fetchBuffer(path) {
   // 'no-cache' = always revalidate (ETag -> 304 when unchanged), so a rebuilt card shows up on the next load
-  const r = await fetch(path, { cache: 'no-cache' });
+  const r = await fetch(path, { cache: 'no-cache', ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) } : {}) });
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   const b = await r.arrayBuffer();
   s_bytesLoaded += b.byteLength;

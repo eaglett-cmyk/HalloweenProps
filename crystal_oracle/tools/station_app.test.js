@@ -196,7 +196,7 @@ test('a voice line still loading when a newer one starts is never played', async
     createGain() { return node(); }
     createAnalyser() { return node(); }
     createBufferSource() { return { ...node(), start() { if (this.buffer.name) started.push(this.buffer.name); }, stop() {} }; }
-    async decodeAudioData(b) { return { duration: 2, name: Buffer.from(b).toString() }; }
+    async decodeAudioData(b) { if (!b.byteLength) throw new Error('not a WAV'); return { duration: 2, name: Buffer.from(b).toString() }; }
   };
   server = url => (url === '/api/index' ? { ok: true, json: async () => ({ assetsOk: true, voice: ['old.wav', 'new.wav', 'late.wav'] }) }
     : { ok: true, status: 200, arrayBuffer: () => new Promise(r => { waiting[url.split('/').pop()] = () => r(Uint8Array.from(Buffer.from(url.split('/').pop())).buffer); }) });
@@ -292,5 +292,38 @@ test('counters: blessings counted while the server was away survive a reload', a
   assert.equal(await load(state(9, 5, '20:10'), state(10, 1, '20:00')), 1);      // more crystals still wins
   assert.equal(await load(state(9, 5, '20:10'), state(9, 0, '20:00', { resetId: 'season-2027' })), 0);   // a server wipe too
   localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
+test('the plinth keeps hearing the station while the show waits for a file', t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  link.disconnect(); link.connect();
+  sock = sockets.at(-1); sock.open(); sock.say(hello(false)); sock.sent.length = 0;
+  for (let i = 0; i < 10; i++) { clock += 500; t.mock.timers.tick(500); }        // 5 s, nobody polls
+  const pings = () => sock.sent.filter(b => b[3] === 0x84).length;
+  assert.ok(pings() >= 4, `${pings()} pings`);
+  link.disconnect(); sock.sent.length = 0;
+  clock += 5000; t.mock.timers.tick(5000);
+  assert.equal(pings(), 0);
+});
+
+test('a sound that failed to download is tried again, a broken one is not', async () => {
+  const { media } = await import('../station/js/media.js');
+  const { audio } = await import('../station/js/audio.js');
+  let asked = 0, up = false;
+  server = url => {
+    if (url === '/api/index') return { ok: true, json: async () => ({ assetsOk: true, sfx: ['bell.wav', 'broken.wav'] }) };
+    asked++;
+    if (!up) throw new TypeError('Load failed');
+    return { ok: true, status: 200, arrayBuffer: async () => (/broken/.test(url) ? new ArrayBuffer(0) : new ArrayBuffer(8)) };
+  };
+  await media.load();
+  assert.equal(await audio.buffer('/oracle/sfx/bell.wav'), null);
+  up = true;
+  assert.ok(await audio.buffer('/oracle/sfx/bell.wav'));
+  assert.equal(await audio.buffer('/oracle/sfx/broken.wav'), null);
+  asked = 0;
+  for (const f of ['bell', 'broken']) await audio.buffer(`/oracle/sfx/${f}.wav`);
+  assert.equal(asked, 0);
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });

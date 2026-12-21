@@ -457,7 +457,7 @@ function pollInputs(t) {
 
 // ---------------------------------------------------------------- voice sequencing
 async function startNextPart(t) {
-  const st = s_step;
+  const st = s_step, run = s_run;
   while (s_run.part < st.nVoice) {
     const i = s_run.part;
     if (st.partNotBefore[i] > t) return;
@@ -466,7 +466,7 @@ async function startNextPart(t) {
     if (r.v) {
       const path = voicePath(r.group, r.v);
       const d = await audio.voice(path);
-      if (st !== s_step) return;                    // the step ended while decoding
+      if (st !== s_step || run.over) return;        // the step ended while decoding
       if (d) {
         if (!s_run.variant) s_run.variant = r.v;
         s_run.speaking = true; s_run.anySpoke = true; s_run.lastStarted = i;
@@ -783,12 +783,19 @@ async function stepChestEmpty() {
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 
 // Runs s_step until it finishes. Resolves false if an event interrupted it.
+// A step waits this long for its first voice line, and as long for its clip. Then it goes on without them (the
+// line may still join in): a file that hangs on bad Wi-Fi must not freeze the show.
+const ASSET_WAIT_MS = 3000, LATE = Symbol('late');
+const inTime = p => { let to; return Promise.race([p, new Promise(r => { to = setTimeout(r, ASSET_WAIT_MS, LATE); })]).finally(() => clearTimeout(to)); };
 async function runStep() {
   const st = s_step;
   s_mode = st.mode; s_endStep = false; s_run = newRun(); s_clipFails = 0; s_stillFailed = false; s_bowlFirstT = -1;
   s_seq.fxNext = 0; s_seq.fxDone = false;
   s_stepT0 = now();
-  await startNextPart(0);                         // the voice's variant picks the visual variant
+  const run = s_run;
+  run.starting = true;
+  const first = startNextPart(0).finally(() => { run.starting = false; });
+  if (await inTime(first) === LATE) vlog.event(`voice ${st.voice[run.part]} still loading, the step starts without it`);   // its variant picks the visual variant
   s_vis = { kind: 'none', path: '', stem: '' }; s_visBase = '';
   const vv = st.visVariant || s_run.variant;
   for (const id of st.vis) {
@@ -797,9 +804,9 @@ async function runStep() {
     if (v.kind !== 'none') { s_vis = v; s_visBase = id; break; }
   }
   if (s_vis.kind === 'clip') {
-    const ok = await s_clip.open(s_vis.path);
+    const ok = await inTime(s_clip.open(s_vis.path));
     if (st !== s_step) return false;
-    if (!ok) { vlog.event(`clip ${s_vis.path} won't open, using the fallback`); s_vis = { kind: 'none', path: '', stem: '' }; }
+    if (ok !== true) { s_clip.close(); vlog.event(`clip ${s_vis.path} ${ok === LATE ? 'still loading' : "won't open"}, using the fallback`); s_vis = { kind: 'none', path: '', stem: '' }; }
     else if (st.minFromClip) { st.minMs = Math.max(st.minMs, s_clip.durationMs()); if (st.maxMs < st.minMs) st.maxMs = st.minMs; }
   }
   if (s_vis.kind === 'none') s_visBase = '';
@@ -828,7 +835,8 @@ async function runStep() {
     if (!s_running) { completed = false; break; }
   }
   if (s_clip.isOpen()) s_clip.close();
-  if (!completed || s_run.starting) audio.voiceStop();   // starting: a line that never got loaded in time
+  run.over = true;
+  if (!completed || run.starting) audio.voiceStop();   // starting: a line that never got loaded in time
   else if (s_run.speaking && audio.voiceBusy()) console.log(`[show] voice ${s_run.path} cut by the ${st.maxMs} ms cap (${audio.voiceRemainingMs()} ms left)`);
   return completed;
 }
