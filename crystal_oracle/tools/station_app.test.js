@@ -184,3 +184,36 @@ test('a log line the server refuses for good does not hold back the lines behind
   assert.ok(vlog.recent().some(l => /refused \(409\)/.test(l)));    // and shown in the host menu
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
+
+// ---------------------------------------------------------------- voice lines
+test('a voice line still loading when a newer one starts is never played', async () => {
+  const { media } = await import('../station/js/media.js');
+  const { audio } = await import('../station/js/audio.js');
+  const node = () => ({ connect: n => n, gain: { setTargetAtTime() {} } });
+  const started = [], waiting = {};
+  global.window.AudioContext = class {
+    constructor() { this.state = 'running'; this.currentTime = 0; }
+    createGain() { return node(); }
+    createAnalyser() { return node(); }
+    createBufferSource() { return { ...node(), start() { if (this.buffer.name) started.push(this.buffer.name); }, stop() {} }; }
+    async decodeAudioData(b) { return { duration: 2, name: Buffer.from(b).toString() }; }
+  };
+  server = url => (url === '/api/index' ? { ok: true, json: async () => ({ assetsOk: true, voice: ['old.wav', 'new.wav', 'late.wav'] }) }
+    : { ok: true, status: 200, arrayBuffer: () => new Promise(r => { waiting[url.split('/').pop()] = () => r(Uint8Array.from(Buffer.from(url.split('/').pop())).buffer); }) });
+  await media.load();
+  assert.equal(audio._build(), true);
+  const voice = n => audio.voice(`/oracle/voice/${n}.wav`);
+  const old = voice('old'); await tick();
+  const newer = voice('new'); await tick();
+  waiting['new.wav']();
+  assert.equal(await newer, 2000);
+  waiting['old.wav']();
+  assert.equal(await old, 0);
+  assert.equal(audio.voiceBusy(), true);
+  const late = voice('late'); await tick();
+  audio.voiceStop();                                               // the step was skipped
+  waiting['late.wav']();
+  assert.equal(await late, 0);
+  assert.deepEqual(started, ['new.wav']);
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});

@@ -827,7 +827,7 @@ async function runStep() {
     if (!s_running) { completed = false; break; }
   }
   if (s_clip.isOpen()) s_clip.close();
-  if (!completed) audio.voiceStop();
+  if (!completed || s_run.starting) audio.voiceStop();   // starting: a line that never got loaded in time
   else if (s_run.speaking && audio.voiceBusy()) console.log(`[show] voice ${s_run.path} cut by the ${st.maxMs} ms cap (${audio.voiceRemainingMs()} ms left)`);
   return completed;
 }
