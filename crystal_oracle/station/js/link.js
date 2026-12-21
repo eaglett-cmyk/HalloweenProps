@@ -248,7 +248,8 @@ export const link = {
   plinth() { return s_plinth; },
   poll() { service(); return s_events.length ? s_events.shift() : null; },
   online() { return s_lastHeardMs > 0 && now() - s_lastHeardMs < ONLINE_MS; },
-  tagPresent() { return s_tagPresent || s_simPresent; },
+  // A silent plinth says nothing about its crystal: taps must still bless while it is offline (reader.cpp tagPresent).
+  tagPresent() { return (this.online() && s_tagPresent) || s_simPresent; },
   lastHeardMs() { return s_lastHeardMs; },
   packetsIn() { return s_pktIn; },
   packetsOut() { return s_pktOut; },
@@ -307,6 +308,12 @@ export const link = {
   },
   simulateLifted(postRemoved = false) {
     if (postRemoved && s_sim) { const img = newImage(); img.uid.set(s_sim.uid); img.uidLen = s_sim.uidLen; post({ type: 'Removed', tag: img, why: 'sim' }); }
+    s_simPresent = false;
+  },
+  // Puts the host menu's practice crystal away: off the "reader", and its placement forgotten if nobody has read it yet.
+  dropSimulated() {
+    const i = s_events.findIndex(ev => ev.type === 'Placed' && ev.tag === s_sim);
+    if (i >= 0) s_events.splice(i, 1);
     s_simPresent = false;
   },
   simImage() { return s_simPresent ? s_sim : null; },

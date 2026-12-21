@@ -141,9 +141,13 @@ async function batchHandle(img) {
   render();
 }
 
-// Batch mode ends with the Crystals tab: it must never be waiting, unseen, for the next crystal.
+// Batch mode ends with the Crystals tab: it must never be waiting, unseen, for the next crystal. The
+// practice crystal ("Sim blank") goes too, or the show would think a crystal is on the reader for good.
 function leaveCrystals() {
   s_batch.on = s_batch.clearYear = false;
+  if (!link.simImage()) return;
+  link.dropSimulated();
+  if (s_sim) { s_img = null; s_crystal = null; s_stale = false; s_sim = false; }
 }
 
 // ---------------------------------------------------------------- event pump (while the menu is open)
@@ -377,8 +381,9 @@ function render() {
 }
 
 async function close() {
-  leaveCrystals();
+  s_batch.on = false;       // no new batch write while the last one finishes
   if (s_write) { s_msg = 'finishing the crystal write first...'; render(); await new Promise(r => { const t = setInterval(() => { if (!s_write) { clearInterval(t); r(); } }, 100); }); }
+  leaveCrystals();
   clearInterval(s_timer); s_timer = 0;
   s_root.classList.remove('open');
   const q = s_simQueue; s_simQueue = [];

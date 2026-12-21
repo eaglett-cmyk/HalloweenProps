@@ -110,3 +110,28 @@ test('host menu: batch mode does not survive closing the menu or leaving the tab
     click('Close'); await open; drain();
   }
 });
+
+// ---------------------------------------------------------------- the plinth link
+test('a plinth that went silent has no crystal on it: taps bless again', () => {
+  sock.say(hello(true)); sock.say(placed(5)); drain();
+  assert.equal(link.tagPresent(), true);
+  clock += 4000; drain();                                          // power cut, crystal still on the stone
+  assert.equal(link.online(), false);
+  assert.equal(link.tagPresent(), false);
+  sock.say(hello(true));                                           // back, and the crystal never moved
+  assert.equal(link.tagPresent(), true);
+  sock.say(removed(5)); drain();
+  assert.equal(link.tagPresent(), false);
+});
+
+test('host menu: a practice crystal left on the reader goes when the menu closes', async () => {
+  for (const wait of [150, 0]) {                                   // read by the menu, or closed at once
+    const open = service.run();
+    click('Crystals'); click('Sim blank');
+    if (wait) await pump(wait);
+    assert.equal(link.tagPresent(), true);
+    click('Close'); await open;
+    assert.equal(link.tagPresent(), false);
+    assert.deepEqual(drain().filter(ev => ev.type === 'Placed'), []);   // the show never plays it
+  }
+});
