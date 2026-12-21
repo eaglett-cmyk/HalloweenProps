@@ -76,6 +76,14 @@ Differs because it is a browser:
 * **The plinth link** is a WebSocket: no channel / group discovery, a connected socket is the
   link; the app reconnects by itself. Both devices need the porch Wi-Fi.
 * **No hardware badges** for the TF card: "NO TF CARD" means the server found no assets.
+* **Which Halloween it is** must come from `config.ini` (or *Sound & mode → Event year*, which applies at the
+  next reload). If the file does not load after three tries, the start screen says so in red and the show wears a
+  red SETTINGS NOT LOADED badge: it plays on, but no crystal is written and nothing is counted. Reload the page.
+  The screen firmware does the same ("NO YEAR" on the boot screen, SETTINGS NOT READ badge).
+* A plinth socket that goes silent is given up after 6 s and opened again; a voice line or clip that takes longer
+  than 3 s to load is left out of its step.
+* **Log lines** wait in the page until the server takes them. One it refuses for good (that year is archived) is
+  kept in `events.log` as "refused" instead of holding up the rest; the menu's *Log* tab counts them.
 * The LED ring commands are still sent (the v7 plinth has no ring and ignores them).
 * **Website games on the meter (opt-in, 2026-10-27):** `[station] web_beacon = yes` in
   `config.ini` (default `no`). The app polls `GET /api/web_beacon` every 5 s (1.5 s timeout, one at

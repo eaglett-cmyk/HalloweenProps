@@ -576,7 +576,9 @@ void pageTonight(uint32_t now) {
         (unsigned long)c.stationAwakened);
   const uint16_t goal = cfg.moonGoal ? cfg.moonGoal : 1;
   const uint32_t phase = c.moonFull ? 8u : (uint32_t)c.moonPoints * 8u / goal;
-  textf(X0, (int16_t)(y + 26), FONT_S, c.moonFull ? C_GOOD : C_DIM,
+  if (!settings::yearKnown())
+    text(X0, (int16_t)(y + 26), "config.ini not read: year not known, nothing is written or counted", FONT_S, C_BAD);
+  else textf(X0, (int16_t)(y + 26), FONT_S, c.moonFull ? C_GOOD : C_DIM,
         "Year %u  -  chapter %u   |   %s %u / %u  (phase %lu of 8)%s", cfg.eventYear, cfg.chapter, s.meter,
         c.moonPoints, goal, (unsigned long)(phase > 8 ? 8 : phase), c.moonFull ? "  FULL" : "");
 
@@ -920,7 +922,7 @@ bool sameUidAs(const TagImage &a, const uint8_t *uid, uint8_t len) {
   return a.uidLen == len && len > 0 && memcmp(a.uid, uid, len) == 0;
 }
 
-void prepParse() { token::parse(p.img, cfg.eventYear, cfg.baseYear, p.c); }
+void prepParse() { token::parse(p.img, settings::visitYear(), cfg.baseYear, p.c); }
 
 void prepPlaced(const TagImage &img, uint32_t now) {
   p.placements++;
@@ -1113,7 +1115,8 @@ void pageCrystals(uint32_t now) {
         textf(X0, y, FONT_S, C_WARN, "%u: played - GLOW %u, %s", cfg.eventYear, c.thisYear.number,
               settings::text(key, "?"));
       } else {
-        textf(X0, y, FONT_S, C_TEXT, "%u: not played yet", cfg.eventYear);
+        if (settings::yearKnown()) textf(X0, y, FONT_S, C_TEXT, "%u: not played yet", cfg.eventYear);
+        else text(X0, y, "Year not known (config.ini not read)", FONT_S, C_BAD);
       }
     }
     y += 22;
@@ -1188,7 +1191,7 @@ void pageCrystals(uint32_t now) {
   }
   if (button(X0 + aw + AGAP, AY, aw, AH, "Clear tonight") && prepReady()) {
     const char *why = nullptr;
-    const uint8_t n = token::buildClearYearWrites(p.img, cfg.eventYear, cfg.baseYear, p.list, token::PREP_MAX_WRITES, &why);
+    const uint8_t n = token::buildClearYearWrites(p.img, settings::visitYear(), cfg.baseYear, p.list, token::PREP_MAX_WRITES, &why);
     char what[40];
     snprintf(what, sizeof what, "clear tonight (%u)", (unsigned)cfg.eventYear);
     prepStart(what, n, why, now);
@@ -1404,7 +1407,7 @@ void run() {
 
   if (s.dirty) {
     const bool ok = settings::save();
-    vlog::event("service: settings %s", ok ? "saved to config.ini" : "NOT saved (TF card?)");
+    vlog::event("service: settings %s", ok ? "saved to config.ini" : "NOT saved (TF card or config.ini?)");
   }
 }
 

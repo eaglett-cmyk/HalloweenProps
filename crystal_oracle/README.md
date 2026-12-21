@@ -109,7 +109,7 @@ python -I tools/build_assets.py --placeholders   # → sd_card/oracle/ (Windows 
 ```
 
 Copy **`sd_card/oracle`** to the root of the TF card (so the card has `/oracle/config.ini`, `/oracle/clips/…`).
-**Format the card FAT32** (exFAT is not readable: a 64 GB card has to be repartitioned to one ≤32 GB FAT32 partition first). The screen also runs with **no card at all** (built-in glowing visuals and chimes, no voice) — handy for a first test.
+**Format the card FAT32** (exFAT is not readable: a 64 GB card has to be repartitioned to one ≤32 GB FAT32 partition first). The screen also runs with **no card at all** (built-in glowing visuals and chimes, no voice) — handy for a first test, but nothing is written on a crystal then: which Halloween it is comes from `config.ini` (since 2026-12-21).
 
 ### 5. Making the crystals (3D-printed PLA)
 
@@ -183,11 +183,12 @@ The button lines (`attract_call_2`, `charge_1`, `charge_2`) are NICE: with no bu
 2. *Sound & light → test tone*. No sound? Check the speakers on the MX1.25 connectors or use the 3.5 mm jack.
 3. Power the plinth through its front USB-C: the host menu's *Reader* page shows **online**.
 4. Host menu → *Crystals*: put a blank tag or crystal on the Wakestone, **test-read** it, set a colour.
-5. Close the menu and place a blank crystal: the chime plays at once, Butterscotch awakens it, the result is
-   written. Lift it and place it again: **"Already glowed"** (no second roll). Check it on the *Crystals* page:
-   visits = 1, this year's slot filled.
-6. Power off, insert the TF card (built with `--placeholders`), power on and repeat: now Butterscotch talks (Windows voice
-   until the real lines exist). (A card inserted while running: *Media → Rescan* restarts the screen to load it.)
+5. Close the menu and place a blank crystal: the chime plays at once and Butterscotch awakens it (nothing is
+   written without the card).
+6. Power off, insert the TF card (built with `--placeholders`), power on (the boot screen shows the **year**; "NO YEAR"
+   or the red SETTINGS NOT READ badge = `config.ini` was not read) and repeat: now Butterscotch talks (Windows voice
+   until the real lines exist) and the result is written. Lift the crystal and place it again: **"Already glowed"**
+   (no second roll). Check it on the *Crystals* page: visits = 1, this year's slot filled. (A card inserted while running: *Media → Rescan* restarts the screen to load it.)
 7. **Tap the screen** with no crystal on the stone: the dragon-blessing / no-crystal path → silver coin bowl.
    The attract caption alternates CRYSTAL HERE / OR TAP ME. (With a big button wired and `button = yes`:
    press it instead.)

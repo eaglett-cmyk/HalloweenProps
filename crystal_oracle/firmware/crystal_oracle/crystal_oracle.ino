@@ -72,15 +72,17 @@ void setup() {
   status("Touch %s", touch::begin() ? "ok" : "not found");
 
   const bool sd = media::mount();
-  status("TF card %s", sd ? "ok" : "MISSING - running on built-in visuals");
+  status("TF card %s", sd ? "ok" : "MISSING - built-in show, no writing");
   if (sd) {
     settings::load();
     if (settings::cfg.pclkMhz * 1000000u != display::pclkHz())        // pclk_mhz from config.ini: next VSYNC
       display::setPclk(settings::cfg.pclkMhz * 1000000u);
-    counters::load(settings::cfg.eventYear);
-    vlog::begin(settings::cfg.eventYear);
+    const uint16_t year = settings::yearKnown() ? settings::cfg.eventYear : 0;   // 0 = no season's files are touched
+    counters::load(year);
+    vlog::begin(year);
     board::backlight(settings::cfg.brightness);
-    status("Year %u  -  %u assets", settings::cfg.eventYear, media::assetCount());
+    if (year) status("Year %u  -  %u assets", year, media::assetCount());
+    else status("NO YEAR - config.ini not read, nothing written");
     // Leftovers from a rehearsal show here (Host menu -> Tonight -> Reset tonight).
     // The meter's name comes from the story words (meter.name: "Moon", "Lantern" ...).
     if (counters::c.moonPoints || counters::c.moonFull || counters::c.visits)

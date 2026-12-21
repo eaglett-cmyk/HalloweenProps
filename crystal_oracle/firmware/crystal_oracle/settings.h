@@ -75,6 +75,10 @@ extern Settings cfg;
 
 bool load();     // defaults + /oracle/config.ini (missing file = defaults, returns false)
 bool save();     // rewrite /oracle/config.ini from cfg (service-menu changes); keeps a .bak
+// Did config.ini say which Halloween this is? The built-in year is a past season's: until it did, the show
+// runs but no crystal is written and nothing is counted (save() and counters::save() do nothing).
+bool yearKnown();
+uint16_t visitYear();   // the year for token:: reads and writes; unknown = one with no slot on the crystal
 
 // /oracle/captions.ini lookups, e.g. text("rank.3", "Glow"), text("caption.awaken", "Awake!")
 // Falls back to story_defaults.h, then to `fallback`. Returned pointers stay valid.
