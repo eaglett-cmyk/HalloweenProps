@@ -42,6 +42,9 @@ function getJson(url) {
   return new Promise((res, rej) => http.get(url, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); }).on('error', rej));
 }
 
+// The season the station plays: its card's event_year. The fake plinth's crystals get the same one ('' = its default).
+const cardYear = async () => { try { const m = /^\s*event_year\s*=\s*(\d+)/m.exec(await (await fetch(`http://127.0.0.1:${STATION_PORT}/oracle/config.ini`)).text()); return m ? m[1] : ''; } catch { return ''; } };
+
 class CDP {
   constructor(wsUrl) { this.ws = new WebSocket(wsUrl); this.id = 0; this.pending = new Map(); this.events = []; this.handlers = [];
     this.ready = new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
@@ -55,8 +58,10 @@ class CDP {
 
 (async () => {
   const errors = [];
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture' });
   const server = start('server', ['server.js'], ISOLATED_ENV);
+  await sleep(800);
+  const year = process.env.FAKE_PLINTH_YEAR || await cardYear();
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture', FAKE_PLINTH_YEAR: year });
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
   // a child that could not start (port taken) must stop the test: the page would otherwise be
@@ -95,6 +100,13 @@ class CDP {
     await sleep(3000);
     await cdp.shot('02-attract-later');
 
+    // each part starts when the show is back in attract, however long this PC took for the one before
+    const idle = async () => {
+      for (let i = 0; i < 480; i++) { if (await cdp.eval(`(() => { const s = window.station.show.state(); return s.seq === null && s.mode <= 1 && !s.hasNext; })()`)) return; await sleep(250); }
+      throw new Error('the show did not come back to attract within 2 minutes');
+    };
+    const tap = (fx, fy) => cdp.eval(`(() => { const c = document.getElementById('show'); const r = c.getBoundingClientRect(); const o = { clientX: r.left + r.width*${fx}, clientY: r.top + r.height*${fy}, pointerId: 1, pointerType: 'touch', bubbles: true, isPrimary: true }; c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o)); return true; })()`);
+
     // a fresh crystal: absorb -> awaken (3 lines) -> hold -> reveal + bowl -> goodbye
     say('fresh');
     const shots = [[1500, '10-absorb'], [4000, '11-awaken'], [9000, '12-awaken-later'], [21000, '13-reveal'], [26000, '14-after']];
@@ -106,34 +118,37 @@ class CDP {
     await sleep(2500);
 
     // the same crystal again = already glowed
+    await idle();
     say('again');
     await sleep(3500); await cdp.shot('20-replay');
     await sleep(6000); say('lift'); await sleep(2000);
 
     // a returning crystal with rush forced OFF: greet -> recall -> charge (taps) -> reveal
+    await idle();
     await cdp.eval(`window.station.settings.cfg.rush = 2; true`);
     say('ours');
     await sleep(2500); await cdp.shot('30-greet');
     await sleep(7000); await cdp.shot('31-recall-or-charge');
-    for (let i = 0; i < 6; i++) { await cdp.eval(`(() => { const c = document.getElementById('show'); const r = c.getBoundingClientRect(); const o = { clientX: r.left + r.width/2, clientY: r.top + r.height/2, pointerId: 1, pointerType: 'touch', bubbles: true, isPrimary: true }; c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o)); return true; })()`); await sleep(350); }
+    for (let i = 0; i < 6; i++) { await tap(0.5, 0.5); await sleep(350); }
     await cdp.shot('32-charge-taps');
     await sleep(4000); await cdp.shot('33-reveal');
     await sleep(6000); await cdp.shot('34-goodbye');
     await sleep(6000); say('lift'); await sleep(2000);
     await cdp.eval(`window.station.settings.cfg.rush = 0; true`);
 
-    // the finale: one point short of the goal, then a button blessing fills the meter
+    // the finale: one point short of the goal, then a blessing (a tap: the card has button = no) fills the meter
+    await idle(); await sleep(7000);                // tap_cooldown_sec
     await cdp.eval(`window.station.settings.counters.moonPoints = window.station.settings.cfg.moonGoal - 1; true`);
-    say('button');
+    await tap(0.6, 0.5);
     await sleep(6000); await cdp.shot('35-blessing-before-finale');
     await sleep(7000); await cdp.shot('36-finale');
     await sleep(12000); await cdp.shot('37-attract-full');
 
     // foreign + unreadable + a tap blessing
-    say('foreign'); await sleep(4000); await cdp.shot('40-foreign'); await sleep(8000); say('lift'); await sleep(1500);
-    say('bad'); await sleep(2500); await cdp.shot('41-sleepy'); await sleep(7000); say('lift'); await sleep(7000);
-    await cdp.eval(`(() => { const c = document.getElementById('show'); const r = c.getBoundingClientRect(); const o = { clientX: r.left + r.width*0.6, clientY: r.top + r.height*0.5, pointerId: 1, pointerType: 'touch', bubbles: true, isPrimary: true }; c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new PointerEvent('pointerup', o)); return true; })()`);
-    await sleep(3000); await cdp.shot('42-tap-blessing'); await sleep(9000);
+    await idle(); say('foreign'); await sleep(4000); await cdp.shot('40-foreign'); await sleep(8000); say('lift'); await idle();
+    say('bad'); await sleep(2500); await cdp.shot('41-sleepy'); await sleep(7000); say('lift'); await idle(); await sleep(7000);
+    await tap(0.6, 0.5);
+    await sleep(3000); await cdp.shot('42-tap-blessing'); await sleep(9000); await idle();
 
     // host menu
     await cdp.eval(`window.station.show.requestService(); true`);
@@ -145,6 +160,19 @@ class CDP {
     say('lift');
     await cdp.eval(`[...document.querySelectorAll('#service .tab')].find(b => b.textContent === 'Close').click(); true`);
     await sleep(2500); await cdp.shot('53-after-menu');
+    // files that never arrive must not hold the show: the next crystal plays to its end without them
+    await cdp.eval(`(() => { const { media, audio, settings } = window.station; settings.cfg.rush = 1; media.getBuffer = () => new Promise(() => {}); audio.buffer = () => new Promise(() => {}); return true; })()`);
+    const awakened = await cdp.eval(`window.station.settings.counters.awakened`);
+    say('fresh'); await sleep(2000);
+    for (let i = 0; i < 180 && await cdp.eval(`window.station.settings.counters.awakened`) === awakened; i++) await sleep(250);
+    if (await cdp.eval(`window.station.settings.counters.awakened`) === awakened) errors.push('the show hung on a file that never arrived');
+    await idle(); say('lift'); await sleep(1000);
+    // what the visits log says happened, in order
+    const csv = path.join(TMP, 'logs', `visits_${year}.csv`);
+    const visits = fs.existsSync(csv) ? fs.readFileSync(csv, 'utf8').trim().split('\n').map(l => l.split(',')).map(f => `${f[2]}:${f[9]}`) : [];
+    const expected = ['awaken:ok', 'replay:-', 'return:ok', 'nocrystal:-', 'foreign:-', 'sleepy:-', 'nocrystal:-', 'awaken:ok'];
+    log(`visits ${year}:`, visits.join(' '));
+    if (visits.join() !== expected.join()) errors.push(`visits: expected ${expected.join(' ')}, got ${visits.join(' ')}`);
     log('counters:', JSON.stringify(await cdp.eval(`JSON.stringify(window.station.settings.counters)`)));
     log('recent events:', JSON.stringify(await cdp.eval(`window.station.vlog.recent().slice(-12)`), null, 0));
   } catch (e) {

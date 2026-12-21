@@ -28,6 +28,8 @@ function start(name, args, env) {
   return p;
 }
 const getJson = url => new Promise((res, rej) => http.get(url, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); }).on('error', rej));
+// The season the station plays: its card's event_year. The fake plinth's crystals get the same one ('' = its default).
+const cardYear = async () => { try { const m = /^\s*event_year\s*=\s*(\d+)/m.exec(await (await fetch(`http://127.0.0.1:${STATION_PORT}/oracle/config.ini`)).text()); return m ? m[1] : ''; } catch { return ''; } };
 class CDP {
   constructor(u) { this.ws = new WebSocket(u); this.id = 0; this.pending = new Map(); this.ready = new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
     this.ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && this.pending.has(m.id)) { const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
@@ -41,8 +43,9 @@ const errors = [];
 (async () => {
   let cdp;
   const waitFor = async (expr, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await cdp.eval(expr).catch(() => false)) return; await sleep(250); } throw new Error(`timed out after ${ms} ms waiting for ${what}`); };
-  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture' });
   const server = start('server', ['server.js'], ISOLATED_ENV);
+  await sleep(800);
+  const plinth = start('plinth', ['fake_plinth.js'], { FAKE_PLINTH_PORT: String(PLINTH_PORT), LINK_TOKEN: 'fixture', FAKE_PLINTH_YEAR: process.env.FAKE_PLINTH_YEAR || await cardYear() });
   const say = cmd => { log(`> plinth: ${cmd}`); plinth.stdin.write(cmd + '\n'); };
   await sleep(1200);
   if (plinth.exitCode !== null || server.exitCode !== null) {   // port taken: never test against whatever else answers there
@@ -74,7 +77,9 @@ const errors = [];
     say('fresh'); await sleep(1500); say('lift'); await sleep(800);
     say('ours'); await sleep(1500); say('lift'); await sleep(800);
     await cdp.shot('60-batch');
-    log('batch tally:', await cdp.eval(`document.querySelector('#service .batch .msg').textContent`));
+    const tally = await cdp.eval(`document.querySelector('#service .batch .msg').textContent`);
+    log('batch tally:', tally);
+    if (!/^3 provisioned, 0 skipped, 0 failed/.test(tally)) errors.push(`batch tally: ${tally}`);
     await cdp.eval(`[...document.querySelectorAll('#service .batch .btn')].find(b => b.textContent === 'Stop batch').click(); true`); await sleep(300);
     await cdp.eval(`[...document.querySelectorAll('#service .tab')].find(b => b.textContent === 'Close').click(); true`); await sleep(1000);
   } catch (e) { log('FAILED', e.stack || e); errors.push(String(e)); }
