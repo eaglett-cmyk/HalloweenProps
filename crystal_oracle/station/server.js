@@ -19,6 +19,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { pipeline } = require('stream');
 
 const ROOT = __dirname;
 // The card it serves: STATION_ASSETS, else the iPad build (tools/build_assets.py --ipad -> sd_card_ipad:
@@ -63,6 +64,7 @@ function serveFile(req, res, root, rel, cache) {
     const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
     const headers = { 'Content-Type': type, 'ETag': etag, 'Accept-Ranges': 'bytes', 'Cache-Control': cache };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return; }
+    if (!st.size) { res.writeHead(200, { ...headers, 'Content-Length': 0 }); res.end(); return; }
     let start = 0, end = st.size - 1, code = 200;
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (m && (m[1] || m[2])) {
@@ -75,7 +77,9 @@ function serveFile(req, res, root, rel, cache) {
     headers['Content-Length'] = end - start + 1;
     res.writeHead(code, headers);
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(file, { start, end }).pipe(res);
+    pipeline(fs.createReadStream(file, { start, end }), res, e => {   // a disk error or a gone browser ends this answer, never the server
+      if (e && e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn(`${rel}: ${e.message}`);
+    });
   });
 }
 
