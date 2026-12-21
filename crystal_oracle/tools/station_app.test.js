@@ -1,0 +1,112 @@
+// station_app.test.js - the station app's browser modules (station/js) in node, with a pretend page,
+// clock and plinth socket. Offline: node --test tools/station_app.test.js
+const run = require('node:test');
+const assert = require('node:assert/strict');
+
+const test = (name, fn) => run(name, { timeout: 10000 }, fn);
+
+// ---------------------------------------------------------------- a pretend browser
+const tick = () => new Promise(r => setImmediate(r));
+const realInterval = global.setInterval;
+global.setInterval = (...a) => { const t = realInterval(...a); t.unref(); return t; };   // module timers must not keep node alive
+let clock = 1000;                                   // performance.now() of the page
+performance.now = () => clock;
+class Store { constructor() { this.m = new Map(); } getItem(k) { return this.m.has(k) ? this.m.get(k) : null; } setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } }
+global.localStorage = new Store();
+class El {
+  constructor(tag = '') { this.tag = tag; this.kids = []; this.on = {}; this.attrs = {}; this.style = {}; this.dataset = {}; this.classList = { add() {}, remove() {} }; }
+  append(...k) { this.kids.push(...k); for (const e of k) if (e instanceof El) e.parentElement = this; }
+  replaceChildren(...k) { this.kids = []; this.append(...k); }
+  addEventListener(type, fn) { this.on[type] = fn; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  querySelector(sel) { return this.all().find(e => `#${e.attrs.id}` === sel) || null; }
+  querySelectorAll() { return []; }
+  get text() { return this.kids.map(k => (k instanceof El ? k.text : String(k))).join(''); }
+  all() { return this.kids.filter(k => k instanceof El).flatMap(k => [k, ...k.all()]); }
+}
+global.document = { body: new El('body'), createElement: tag => new El(tag), querySelector: () => null };
+global.window = {};
+let server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });   // what fetch() answers
+const fetched = [];
+global.fetch = async (url, opt = {}) => { fetched.push({ url: String(url), body: opt.body }); return server(String(url), opt); };
+const sockets = [];
+global.WebSocket = class {
+  constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+  open() { this.readyState = 1; this.onopen(); }
+  send(b) { this.sent.push(new Uint8Array(b)); }
+  close() { this.readyState = 3; }
+  say(bytes) { this.onmessage({ data: Uint8Array.from(bytes).buffer }); }
+};
+
+// ---------------------------------------------------------------- plinth packets (crystal_link.h)
+const head = type => [0x43, 0x4F, 1, type, 0, 0, 1, 0];
+const hello = tagPresent => [...head(0x01), 1, 0, tagPresent ? 1 : 0, 2, 130, 0, 0, 0, 0, 0];
+const uidOf = n => [4, n, n, n, n, n, n, 0, 0, 0];
+const uidBytes = n => uidOf(n).slice(0, 7).join();
+function placed(n, pages = {}) {
+  const p = new Uint8Array(37 * 4); p.set([0xE1, 0x10, 0x12, 0], 0); p.set([3, 0, 0xFE, 0], 4);
+  for (const [pg, d] of Object.entries(pages)) p.set(d, (pg - 3) * 4);
+  return [...head(0x02), ...uidOf(n), 7, 1, 0, 0x44, ...p, 50, 0];
+}
+const removed = n => [...head(0x03), ...uidOf(n), 7];
+const writeReqs = sock => sock.sent.filter(b => b[3] === 0x82);
+const result = (req, status = 0) => [...head(0x04), req[19], req[20], status, 0, req[21]];
+
+let S, link, service, sock;
+const drain = () => { const out = []; for (let ev; (ev = link.poll());) out.push(ev); return out; };
+run.before(async () => {
+  S = await import('../station/js/settings.js');
+  ({ link } = await import('../station/js/link.js'));
+  ({ service } = await import('../station/js/service.js'));
+  link.begin('plinth', 1, 'fixture');
+  sock = sockets.at(-1); sock.open(); sock.say(hello(false)); drain();
+});
+run.after(() => link.disconnect());
+
+// ---------------------------------------------------------------- host menu
+const menu = () => document.body.kids.at(-1);
+const button = label => { const b = menu().all().find(e => e.tag === 'button' && e.text === label); assert.ok(b, `button "${label}"`); return b; };
+const click = label => button(label).on.click();
+const pump = ms => new Promise(r => setTimeout(r, ms));   // the menu reads the link every 100 ms (a real timer)
+const OURS = colour => ({ 16: [0x53, 0x4B, 3, 1], 17: [0, colour, 0, 0], 18: [55, 1, 0x80, 1] });
+
+test('host menu: every part of a Format goes to the crystal it was started on', async () => {
+  const open = service.run();
+  click('Crystals');
+  const full = Object.fromEntries(Array.from({ length: 36 }, (_, i) => [i + 4, [1, 2, 3, 4]]));   // every page used: two parts
+  sock.say(placed(1, full)); await pump(150);
+  sock.sent.length = 0;
+  click('Format'); click('Tap again to confirm');
+  const [first] = writeReqs(sock);
+  assert.equal(first.slice(8, 15).join(), uidBytes(1));
+  sock.say(removed(1)); sock.say(placed(2)); await pump(150);      // swapped between the two parts
+  sock.say(result(first)); await pump(150);
+  const parts = writeReqs(sock).filter(b => b[19] !== first[19]);
+  assert.ok(parts.length >= 1);
+  assert.deepEqual([...new Set(parts.map(b => b.slice(8, 15).join()))], [uidBytes(1)]);
+  sock.say(result(parts[0], 2)); await pump(150);                  // the plinth: wrong tag
+  assert.match(menu().text, /Format failed: wrong_tag/);
+  sock.sent.length = 0;
+  click('Provision'); await tick();                                // the crystal on the reader now is not "stale"
+  assert.equal(writeReqs(sock)[0].slice(8, 15).join(), uidBytes(2));
+  sock.say(result(writeReqs(sock)[0])); await pump(150);
+  sock.say(removed(2)); await pump(150);
+  click('Close'); await open; drain();
+});
+
+test('host menu: batch mode does not survive closing the menu or leaving the tab', async () => {
+  for (const leave of ['Close', 'Reader']) {
+    let open = service.run();
+    click('Crystals'); click('Start batch');
+    assert.match(menu().text, /BATCH ON/);
+    click(leave);
+    if (leave === 'Close') { await open; open = service.run(); }
+    click('Crystals');
+    assert.doesNotMatch(menu().text, /BATCH ON/);
+    sock.sent.length = 0;
+    sock.say(placed(3)); await pump(150);
+    assert.equal(writeReqs(sock).length, 0);                       // set down, not provisioned
+    sock.say(removed(3)); await pump(150);
+    click('Close'); await open; drain();
+  }
+});
