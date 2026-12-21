@@ -98,7 +98,7 @@ function onWriteDone(ev) {
   w.i++;
   if (w.i < w.chunks.length) { sendNextChunk(); return; }
   s_write = null;
-  if (onReader) s_crystal = token.parse(s_img, cfg.eventYear, cfg.baseYear);
+  if (onReader) s_crystal = token.parse(s_img, S.visitYear(), cfg.baseYear);
   s_msg = `${w.label}: saved`;
   vlog.event(`crystals: ${w.label} on ${hex(w.img.uid, w.img.uidLen)} - ${w.writes.length} page(s) saved`);
   w.resolve(true); render();
@@ -121,11 +121,11 @@ async function batchHandle(img) {
   if (s_write || link.isSimUid(img.uid, img.uidLen)) return;
   const id = hex(img.uid, img.uidLen);
   if (!img.readOk) { s_batch.last = `${id}: read failed - lift it and set it down again`; audio.chime(6, 50); render(); return; }
-  const c = token.parse(img, cfg.eventYear, cfg.baseYear);
+  const c = token.parse(img, S.visitYear(), cfg.baseYear);
   let build, label;
   if (c.kind === token.Kind.Fresh) { label = 'Provision'; build = () => token.buildProvisionWrites(img, s_batch.colour, cfg.ndefUrl); }
   else if (c.kind === token.Kind.Ours && c.color !== s_batch.colour && s_batch.recolour) { label = 'Recolour'; build = () => token.buildColorWrite(img, s_batch.colour, cfg.ndefUrl); }
-  else if (c.kind === token.Kind.Ours && s_batch.clearYear && (c.playedThisYear || c.visits > c.history.length)) { label = 'Clear'; build = () => token.buildClearYearWrites(img, cfg.eventYear, cfg.baseYear); }
+  else if (c.kind === token.Kind.Ours && s_batch.clearYear && (c.playedThisYear || c.visits > c.history.length)) { label = 'Clear'; build = () => token.buildClearYearWrites(img, S.visitYear(), cfg.baseYear); }
   else if (c.kind === token.Kind.Ours && !c.hasOurLink) { label = 'Relink'; build = () => token.buildProvisionWrites(img, c.color, cfg.ndefUrl); }
   else {
     s_batch.skipped++;
@@ -158,7 +158,7 @@ function pump() {
     switch (ev.type) {
       case 'Placed':
         s_img = ev.tag; s_stale = false; s_sim = link.isSimUid(ev.tag.uid, ev.tag.uidLen);
-        s_crystal = token.parse(ev.tag, cfg.eventYear, cfg.baseYear);
+        s_crystal = token.parse(ev.tag, S.visitYear(), cfg.baseYear);
         s_readTest.placed++; if (ev.tag.readOk) s_readTest.good++; s_readTest.lastMs = ev.tag.readMs;
         s_msg = '';
         if (s_page === 'crystals') render();
@@ -193,14 +193,16 @@ function armedButton(key, label, danger, action) {
 function pageTonight() {
   const name = s_opts.meterName || 'Meter';
   return el('div', { class: 'page' },
-    el('h2', {}, `Tonight ${cfg.eventYear}`),
+    el('h2', {}, S.yearKnown() ? `Tonight ${cfg.eventYear}` : 'Tonight (year not known)'),
+    S.yearKnown() ? null : el('p', { class: 'msg' }, 'config.ini did not load, or its event_year is wrong: no crystal is written and nothing is counted. ',
+      el('button', { class: 'btn danger', onclick: () => location.reload() }, 'Reload the page')),
     kv([['Crystal visits that rolled', counters.visits], ['Awakened (first visits)', counters.awakened], ['Returning', counters.returning],
         ['Already played (replays)', counters.replays], ['Blessings (no crystal)', counters.noCrystal], ['Unreadable (sleepy)', counters.sleepy], ['Foreign tags', counters.foreign],
         ['Tricks / treats / rare / legendary', `${counters.tier[0]} / ${counters.tier[1]} / ${counters.tier[2]} / ${counters.tier[3]}`],
         ['Rare / legendary given', `${counters.rareGiven} / ${counters.legendGiven}`], ['Write failures', counters.writeFails],
         [`${name} points`, `${counters.moonPoints}${cfg.webBeacon ? ` + ${counters.webPoints} from the website` : ''} / ${cfg.moonGoal}${counters.moonFull ? ' (finale played)' : ''}`],
         ['All-time crystals / awakened here', `${counters.stationCrystals} / ${counters.stationAwakened}`],
-        ['Counters saved on the server', S.stateServerOk() === null ? 'unknown' : S.stateServerOk() ? 'yes' : 'NO (browser only)']]),
+        ['Counters saved on the server', !S.yearKnown() ? 'NO (year not known)' : S.stateServerOk() === null ? 'unknown' : S.stateServerOk() ? 'yes' : 'NO (browser only)']]),
     el('div', { class: 'row' },
       armedButton('reset', 'Reset tonight', true, () => { S.resetTonight(); vlog.event('tonight reset from the host menu'); }),
       el('button', { class: 'btn', onclick: () => { counters.moonPoints = Math.max(counters.moonPoints, cfg.moonGoal); S.saveCounters(); vlog.event(`${name} filled from the host menu`); render(); } }, `Fill the ${name}`),
@@ -225,7 +227,7 @@ function pageCrystals() {
     el('div', { class: 'row' }, el('span', { class: 'label' }, 'Colour:'), ...colourBtns),
     el('div', { class: 'row' },
       el('button', { class: 'btn accent', onclick: () => doPrep('Provision', () => token.buildProvisionWrites(s_img, s_crystal && s_crystal.color || 0, cfg.ndefUrl)) }, 'Provision'),
-      el('button', { class: 'btn', onclick: () => doPrep('Clear tonight', () => token.buildClearYearWrites(s_img, cfg.eventYear, cfg.baseYear)) }, 'Clear tonight'),
+      el('button', { class: 'btn', onclick: () => doPrep('Clear tonight', () => token.buildClearYearWrites(s_img, S.visitYear(), cfg.baseYear)) }, 'Clear tonight'),
       armedButton('format', 'Format', true, () => doPrep('Format', () => token.buildFormatWrites(s_img))),
       el('button', { class: 'btn', onclick: () => { if (link.simImage()) link.simulateLifted(true); else link.simulatePlaced(blankImage()); } }, link.simImage() ? 'Lift sim' : 'Sim blank')),
     el('div', { class: 'batch' + (s_batch.on ? ' on' : '') },
@@ -254,7 +256,7 @@ function renderCrystalsLive() {
       rows.push(['Visits / charge', `${c.visits} / ${c.charge}`]);
       rows.push(['Colour', c.color ? `${c.color} ${S.text(`color.${c.color}`, '')}${token.benchColor(c) ? '' : ' (not defined in the words)'}` : 'none']);
       rows.push(['Years on it', c.history.map(h => `${h.year}: ${h.number} t${h.tier}`).join(', ') || 'none']);
-      rows.push([`This year (${cfg.eventYear})`, c.playedThisYear ? `played: ${c.thisYear.number} ${S.text(`tier.${c.thisYear.tier}`, '')}` : 'not yet']);
+      rows.push([`This year (${S.yearKnown() ? cfg.eventYear : 'not known'})`, c.playedThisYear ? `played: ${c.thisYear.number} ${S.text(`tier.${c.thisYear.tier}`, '')}` : 'not yet']);
     }
     if (c) rows.push(['Link / CC', `${c.hasOurLink ? 'its own' : (c.kind === token.Kind.Foreign ? 'not ours' : c.kind === token.Kind.Ours ? 'old - Provision updates it' : 'none')} / ${c.hasCC ? 'yes' : 'no'}`]);
   }
@@ -409,7 +411,7 @@ export const service = {
     this.mount();
     s_opts = opts; s_msg = ''; s_armed = {}; s_page = 'tonight';
     s_readTest = { good: 0, placed: 0, lastMs: 0 };
-    s_img = link.simImage(); s_crystal = s_img ? token.parse(s_img, cfg.eventYear, cfg.baseYear) : null; s_sim = !!s_img;
+    s_img = link.simImage(); s_crystal = s_img ? token.parse(s_img, S.visitYear(), cfg.baseYear) : null; s_sim = !!s_img;
     s_root.classList.add('open');
     render();
     clearInterval(s_timer);

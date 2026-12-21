@@ -33,6 +33,7 @@ export const media = {
     }
     return s_index.assetsOk;
   },
+  indexOk() { return s_index.ok; },
   sdOk() { return s_index.assetsOk; },
   hasConfig() { return s_index.hasConfig; },
   hasCaptions() { return s_index.hasCaptions; },

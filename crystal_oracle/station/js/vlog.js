@@ -51,7 +51,8 @@ export const vlog = {
       ? `${ms()},${id},${csvSafe(path)},${kindName(c.kind)},${o.visitsAfter},${o.number},${o.tier},${o.flags},${o.rank},${csvSafe(writeResult)}`
       : `${ms()},${id},${csvSafe(path)},${kindName(c.kind)},${c.visits},,,,,${csvSafe(writeResult)}`;
     console.log(`[${String(ms()).padStart(7)}] visit ${line}`);
-    enqueue(`visits_${s_year}.csv`, line);
+    if (s_year) enqueue(`visits_${s_year}.csv`, line);
+    else this.event(`visit (year not known): ${line}`);   // never into another year's file
   },
   event(...parts) {
     const line = `[${String(ms()).padStart(7)}] ${parts.join(' ')}`;

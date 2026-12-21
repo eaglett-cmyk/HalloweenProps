@@ -13,14 +13,16 @@ import { show } from './show.js';
 import * as fx from './fx.js';
 import { service, sim } from './service.js';
 
-const BUILD = '2026-11-15c';
+const BUILD = '2026-12-21a';
 // page errors go to the station's events.log too (the iPad has no console in Guided Access)
+document.getElementById('start-reload').addEventListener('click', () => location.reload());
 window.addEventListener('error', e => { try { vlog.event(`page error: ${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`); } catch {} });
 window.addEventListener('unhandledrejection', e => { try { vlog.event(`page error (promise): ${e.reason && e.reason.message || e.reason}`); } catch {} });
 const canvas = document.getElementById('show');
 const overlay = document.getElementById('start');
 const startBtn = document.getElementById('start-btn');
 const statusEl = document.getElementById('start-status');
+const warnEl = document.getElementById('start-warning');
 const addrEl = document.getElementById('plinth-addr');
 const hud = document.getElementById('hud');
 let s_wakeLock = null;
@@ -43,6 +45,16 @@ fitCanvas();
 
 async function fetchText(path) {
   try { const r = await fetch(path, { cache: 'no-store' }); return r.ok ? await r.text() : ''; } catch { return ''; }
+}
+// Without config.ini the show would run with built-in odds and last season's year: worth a few tries.
+async function fetchConfig() {
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise(r => setTimeout(r, 1000));
+    if (!media.indexOk()) await media.load();
+    const t = media.hasConfig() ? await fetchText('/oracle/config.ini') : '';
+    if (t || (media.indexOk() && !media.hasConfig())) return t;
+  }
+  return '';
 }
 function setStatus(s) { statusEl.textContent = s; }
 
@@ -74,19 +86,27 @@ async function boot() {
   setStatus('Loading the card...');
   await media.load();
   const [configTxt, captionsTxt] = await Promise.all([
-    media.hasConfig() ? fetchText('/oracle/config.ini') : '',
+    fetchConfig(),
     media.hasCaptions() ? fetchText('/oracle/captions.ini') : '',
   ]);
   S.loadConfig(configTxt);
   fitCanvas();   // config.ini may set [station] fit
   S.loadWords(captionsTxt);
-  await S.loadCounters(cfg.eventYear);
-  vlog.begin(cfg.eventYear);
+  await S.loadCounters();
+  vlog.begin(S.yearKnown() ? cfg.eventYear : 0);
+  const warning = !S.yearKnown() ? 'config.ini did not load, or its event_year is wrong. The show runs, but NO crystal is written and nothing is counted.'
+    : !S.configLoaded() ? 'config.ini did not load. The show runs with the built-in odds and settings.' : '';
+  if (warning) {
+    warnEl.querySelector('span').textContent = warning;
+    warnEl.classList.remove('hidden');
+    vlog.event(`SETTINGS: ${warning}`);
+  }
   input.attach(canvas);
   service.mount();
   addrEl.value = cfg.plinth;
   const lines = [
     media.sdOk() ? `card: ${media.assetCount()} assets` : 'card: NOT FOUND (run tools/build_assets.py)',
+    S.yearKnown() ? `Halloween ${cfg.eventYear}` : 'SETTINGS NOT LOADED',
     `words: ${S.text('title', '?')} / ${S.meterName()} ${S.counters.moonPoints}/${cfg.moonGoal}`,
     `plinth: ${cfg.plinth}`,
   ];
@@ -95,7 +115,7 @@ async function boot() {
   g.fillStyle = '#06030f'; g.fillRect(0, 0, 800, 480);
   g.fillStyle = '#e9d5ff'; g.font = 'bold 42px "Arial Black", Impact, Arial, sans-serif'; g.textAlign = 'center'; g.fillText(S.text('title', 'The Crystal Oracle'), 400, 120);
   g.fillStyle = '#fff'; g.font = 'bold 20px Arial, sans-serif'; lines.forEach((l, i) => g.fillText(l, 400, 196 + i * 34));
-  setStatus((media.sdOk() ? 'Ready. Tap to begin.' : 'No assets found - the show will run with built-in visuals and chimes.') + ` (build ${BUILD})`);
+  setStatus((media.sdOk() ? `Ready${S.yearKnown() ? ` for Halloween ${cfg.eventYear}` : ''}. Tap to begin.` : 'No assets found - the show will run with built-in visuals and chimes.') + ` (build ${BUILD})`);
   startBtn.disabled = false;
 }
 

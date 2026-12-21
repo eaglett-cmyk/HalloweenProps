@@ -278,7 +278,7 @@ async function webPoll() {
   try {
     const r = await fetch('/api/web_beacon', { cache: 'no-store', signal: ctl.signal });
     const j = r.ok ? await r.json() : null;
-    if (j && j.year === cfg.eventYear && Number.isFinite(j.web)) s_webStaged = Math.max(s_webStaged, Math.floor(j.web / WEB_SPARKS_PER_POINT));
+    if (j && S.yearKnown() && j.year === cfg.eventYear && Number.isFinite(j.web)) s_webStaged = Math.max(s_webStaged, Math.floor(j.web / WEB_SPARKS_PER_POINT));
   } catch { /* the show goes on exactly as without it */ }
   clearTimeout(to); s_webBusy = false;
 }
@@ -631,6 +631,7 @@ function drawBadges(nowMs) {
   if (rushNow) parts.push(s_w.uiRush);
   if (cfg.reader !== S.READER.NONE && !link.online()) { parts.push(s_w.uiAsleep); colour = 0xEF4444; }
   if (!media.sdOk()) { parts.push(s_w.uiNoCard); colour = 0xEF4444; }
+  if (!S.yearKnown()) { parts.push(s_w.uiNoConfig); colour = 0xEF4444; }
   if (parts.length) fx.hostBadge(parts.join(' | '), colour);
 }
 function bowlVisible(t) {
@@ -1038,9 +1039,9 @@ function decideAndWrite(fill) {
   q.decided = true;
   q.rankAfter = clampRank(q.o.rank);
   noteGroupColour(q.c.anonId, q.colorIdx, t);
-  q.writes = token.buildVisitWrites(q.c, cfg.eventYear, cfg.baseYear, q.o.number, q.o.tier, q.o.flags, cfg.chapter, cfg.ndefUrl);
+  q.writes = token.buildVisitWrites(q.c, S.visitYear(), cfg.baseYear, q.o.number, q.o.tier, q.o.flags, cfg.chapter, cfg.ndefUrl);
   q.nWrites = q.writes.length;
-  if (!q.nWrites) { q.noWrites = true; vlog.event(`no tag write built (year ${cfg.eventYear}, base ${cfg.baseYear}, crystal ${q.c.anonId.toString(16)}) - shown anyway`); return; }
+  if (!q.nWrites) { q.noWrites = true; vlog.event(`no tag write built (year ${S.yearKnown() ? cfg.eventYear : 'not known'}, base ${cfg.baseYear}, crystal ${q.c.anonId.toString(16)}) - shown anyway`); return; }
   issueWrite(t);
 }
 function recordVisit() {
@@ -1254,7 +1255,7 @@ async function runCrystal() {
   const t = now();
   beginSequence(t);
   const q = s_seq;
-  q.c = token.parse(s_cur, cfg.eventYear, cfg.baseYear);
+  q.c = token.parse(s_cur, S.visitYear(), cfg.baseYear);
   q.simulated = link.isSimUid(s_cur.uid, s_cur.uidLen);
   // [station] fresh_colour: a blank crystal is that colour (shown now, written with its first visit)
   if (q.c.kind === token.Kind.Fresh && cfg.freshColour >= 1 && cfg.freshColour <= S.colorCount()) q.c.color = cfg.freshColour;
@@ -1403,7 +1404,7 @@ function loadWords() {
   w.capMoonFullT = S.text('caption.moonfull2', w.capMoonFull); w.capMoonFullT2 = S.text('caption.moonfull2_b', w.capMoonFullT);
   w.uiHold = S.text('ui.hold', 'Hold still...'); w.uiPower = S.text('ui.power', 'POWER'); w.uiCounter = S.text('ui.counter', 'crystals awakened');
   w.uiPress = S.text('ui.press', 'Press the button!'); w.uiAsleep = S.text('ui.reader_asleep', 'READER ASLEEP'); w.uiRush = S.text('ui.rush', 'RUSH');
-  w.uiTouch = S.text('ui.touch', 'Touch me for a blessing!'); w.uiNoCard = S.text('ui.no_card', 'NO TF CARD'); w.uiOrPress = S.text('ui.or_press', 'OR PRESS');
+  w.uiTouch = S.text('ui.touch', 'Touch me for a blessing!'); w.uiNoCard = S.text('ui.no_card', 'NO TF CARD'); w.uiNoConfig = S.text('ui.no_config', 'SETTINGS NOT LOADED'); w.uiOrPress = S.text('ui.or_press', 'OR PRESS');
   w.uiTonight = S.text('ui.tonight', 'TONIGHT'); w.uiPlace = S.text('ui.place', 'Crystal on the stone');
   w.glowIdle = S.color('glow.idle_color', 0xCFFFF2);
   s_idleRgb = steadyRgb(1);

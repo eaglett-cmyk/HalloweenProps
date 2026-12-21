@@ -217,3 +217,44 @@ test('a voice line still loading when a newer one starts is never played', async
   assert.deepEqual(started, ['new.wav']);
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
+
+// ---------------------------------------------------------------- config.ini did not load
+test('without a year from config.ini or the menu nothing is written, cleared or counted', async t => {
+  const token = await import('../station/js/token.js');
+  const { vlog } = await import('../station/js/vlog.js');
+  const STATE = { station: { crystals: 58, awakened: 40 }, tonight: { year: 2027, visits: 30, moonPoints: 12 }, savedAt: '2027-10-31T20:00:00.000Z' };
+  server = url => ({ ok: true, status: 200, json: async () => (url === '/api/state' ? STATE : {}) });
+  const boot = async ini => { localStorage.m.delete('station.state'); S.loadConfig(ini); await S.loadCounters(); };
+  const img = { uid: Uint8Array.from([4, 1, 1, 1, 1, 1, 1, 0, 0, 0]), uidLen: 7, readOk: true, sak: 0, pages: Uint8Array.from(placed(1, { ...OURS(1), 19: [77, 2, 0x80, 1] }).slice(22, 22 + 148)) };
+  const writes = () => [token.buildClearYearWrites(img, S.visitYear(), 2026).writes.length,
+    token.buildVisitWrites(token.parse({ ...img, pages: new Uint8Array(148) }, S.visitYear(), 2026), S.visitYear(), 2026, 50, 1, 0, 1, 'x.y').length];
+
+  for (const ini of ['', '[odds]\nrare_pct = 10', '[station]\nevent_year = 2024', '[station]\nevent_year = soon']) {
+    await boot(ini);
+    assert.equal(S.yearKnown(), false, JSON.stringify(ini));
+    assert.deepEqual(writes(), [0, 0]);                              // 2026's visit stays on the crystal
+    assert.equal(token.parse(img, S.visitYear(), 2026).history.length, 2);
+    assert.equal(S.counters.visits, 0);
+    assert.equal(S.counters.stationCrystals, 58);
+    S.saveCounters();
+    assert.equal(localStorage.getItem('station.state'), null);       // tonight's real numbers are not overwritten
+  }
+  fetched.length = 0;
+  vlog.begin(0); vlog.visit('awaken', { uidLen: 0, kind: 2, visits: 0 }, null, 'nowrite'); await tick();
+  assert.equal(fetched.some(f => /visits_/.test(f.body)), false);
+  const open = service.run();
+  assert.match(menu().text, /year not known/);
+  click('Close'); await open;
+
+  await boot('[station]\nevent_year = 2027');
+  assert.equal(S.yearKnown(), true);
+  assert.equal(S.visitYear(), 2027);
+  assert.equal(S.counters.visits, 30);
+  assert.ok(writes().every(n => n > 0));
+  localStorage.setItem('station.cfgOverrides', '{"station.event_year":"2027"}');   // set in the host menu: known without the file
+  await boot('');
+  assert.equal(S.visitYear(), 2027);
+  assert.equal(S.configLoaded(), false);
+  localStorage.m.clear(); drain();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
