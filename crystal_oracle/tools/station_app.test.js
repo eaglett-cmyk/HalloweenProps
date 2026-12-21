@@ -276,3 +276,21 @@ test('host menu: a new event year waits for the reload, so crystals and counters
   assert.equal(S.visitYear(), 2028);
   localStorage.m.clear(); drain();
 });
+
+test('counters: blessings counted while the server was away survive a reload', async () => {
+  const state = (crystals, noCrystal, time, extra) => ({ station: { crystals, awakened: 0 }, tonight: { year: 2027, noCrystal }, savedAt: `2027-10-31T${time}:00.000Z`, ...extra });
+  S.loadConfig('[station]\nevent_year = 2027');
+  const load = async (local, remote) => {
+    localStorage.setItem('station.state', JSON.stringify(local));
+    server = () => ({ ok: true, status: 200, json: async () => remote });
+    await S.loadCounters();
+    return S.counters.noCrystal;
+  };
+  assert.equal(await load(state(9, 5, '20:10'), state(9, 2, '20:00')), 5);       // offline since 20:00
+  assert.equal(await load(state(9, 5, '20:10'), state(9, 0, '20:20')), 0);       // reset from another browser later
+  assert.equal(await load(state(9, 5, '20:10'), state(9, 7, '20:10')), 7);       // the same save: the server
+  assert.equal(await load(state(9, 5, '20:10'), state(10, 1, '20:00')), 1);      // more crystals still wins
+  assert.equal(await load(state(9, 5, '20:10'), state(9, 0, '20:00', { resetId: 'season-2027' })), 0);   // a server wipe too
+  localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});

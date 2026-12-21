@@ -249,7 +249,8 @@ function stateObj() {
   };
 }
 // Loads the counters: the server's copy if it answers, else the browser's. The one with more
-// all-time crystals wins when both exist (the server is the shared truth, the browser the backup).
+// all-time crystals wins when both exist (the server is the shared truth, the browser the backup); with
+// the same number the one saved later (blessings and replays counted while the server was away).
 export async function loadCounters() {
   let year = s_cntYear = s_yearKnown ? cfg.eventYear : 0;
   let local = null, remote = null;
@@ -273,7 +274,8 @@ export async function loadCounters() {
       year = s_cntYear = s_yearKnown ? cfg.eventYear : 0;
     }
   }
-  const pick = (remote && remote.station) ? ((!wiped && local && local.station && (local.station.crystals | 0) > (remote.station.crystals | 0)) ? local : remote) : local;
+  const ahead = () => (local.station.crystals | 0) - (remote.station.crystals | 0) || (Date.parse(local.savedAt) || 0) - (Date.parse(remote.savedAt) || 0);
+  const pick = (remote && remote.station) ? ((!wiped && local && local.station && ahead() > 0) ? local : remote) : local;
   s_resetId = (pick && pick.resetId) || (remote && remote.resetId) || '';
   applyState(pick, year);
   return { local: !!local, remote: !!(remote && remote.station) };
