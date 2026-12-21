@@ -366,7 +366,7 @@ function pageSim() {
 }
 
 function pageLog() {
-  return el('div', { class: 'page' }, el('h2', {}, `Log (${vlog.pending()} line(s) waiting for the server)`), el('pre', { id: 'log-live', class: 'log' }, vlog.recent().slice(-40).join('\n')));
+  return el('div', { class: 'page' }, el('h2', {}, `Log (${vlog.pending()} line(s) waiting for the server${vlog.refused() ? `, ${vlog.refused()} REFUSED - see "refused" below` : ''})`), el('pre', { id: 'log-live', class: 'log' }, vlog.recent().slice(-40).join('\n')));
 }
 function renderLive() {
   if (s_page === 'crystals') renderCrystalsLive();

@@ -158,3 +158,29 @@ test('a socket the plinth never closed is given up and opened again', t => {
   assert.equal(sockets.length, n + 2);
   drain();
 });
+
+// ---------------------------------------------------------------- the logs
+test('a log line the server refuses for good does not hold back the lines behind it', async () => {
+  const { vlog } = await import('../station/js/vlog.js');
+  const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+  const saved = [];
+  let status = 503;
+  server = (url, opt) => {
+    if (url !== '/api/log') return { ok: true, status: 200, json: async () => ({}) };
+    const { file, line } = JSON.parse(opt.body);
+    const code = status !== 200 ? status : /visits_2026/.test(file) ? 409 : 200;
+    if (code === 200) saved.push(`${file}: ${line}`);
+    return { ok: code === 200, status: code };
+  };
+  const crystal = { uidLen: 7, anonId: 0xABCD, kind: 3, visits: 1 };
+  vlog.begin(2026); vlog.visit('return', crystal, null, 'ok'); vlog.event('after the visit');
+  await settle();
+  assert.equal(vlog.pending() >= 3, true);                          // a server in trouble: everything waits
+  for (status of [401, 200]) { vlog.event(`retry ${status}`); await settle(); }
+  assert.equal(vlog.pending(), 0);
+  assert.equal(vlog.refused(), 1);
+  assert.ok(saved.some(l => /after the visit/.test(l)));
+  assert.ok(saved.some(l => /^events\.log: .*visits_2026\.csv refused \(409\).*0000abcd,return/.test(l)));   // not lost
+  assert.ok(vlog.recent().some(l => /refused \(409\)/.test(l)));    // and shown in the host menu
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});

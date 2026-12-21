@@ -228,3 +228,12 @@ test('an empty asset or a disk error ends that answer, not the server', async t 
   assert.equal(r.status, 206);
   assert.equal(await r.text(), 'ou');
 });
+
+test('the log endpoint says whose fault it is: 400 a bad line, 409 an archived year, 500 the disk', async () => {
+  const post = (mocks, body) => request(load('../station/server.js', {}, mocks).handler, 'POST', '/api/log', body);
+  const line = JSON.stringify({ file: 'visits_2026.csv', line: 'x' });
+  for (const body of ['not json', 'null', '{}', JSON.stringify({ file: '../x.log', line: 'x' })]) assert.equal((await post({}, body)).code, 400);
+  const disk = { path, existsSync: () => false, mkdirSync() {}, appendFileSync() { throw new Error('ENOSPC'); } };
+  assert.equal((await post({ fs: disk }, line)).code, 500);
+  assert.equal((await post({ fs: { ...disk, existsSync: p => /_halloween_2026$/.test(p) } }, line)).code, 409);
+});

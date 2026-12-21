@@ -201,9 +201,13 @@ async function handler(req, res) {
     if (syncEnabled && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
       send(res, 415, 'expected JSON'); return;
     }
+    let body;
     try {
-      const { file, line } = JSON.parse(await readBody(req));
-      if (!/^[a-z0-9_]+\.(csv|log)$/i.test(file || '') || typeof line !== 'string') throw new Error('bad request');
+      body = JSON.parse(await readBody(req));
+      if (!/^[a-z0-9_]+\.(csv|log)$/i.test(body.file || '') || typeof body.line !== 'string') throw new Error('bad request');
+    } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); return; }
+    try {
+      const { file, line } = body;
       // a finished Halloween is archived in logs/_halloween_<year>/: never log to that year again
       const yr = /^visits_(\d{4})\.csv$/i.exec(file);
       if (yr && fs.existsSync(path.join(LOG_DIR, `_halloween_${yr[1]}`))) {
@@ -213,7 +217,7 @@ async function handler(req, res) {
       fs.mkdirSync(LOG_DIR, { recursive: true });
       fs.appendFileSync(path.join(LOG_DIR, file), line.replace(/\r?\n?$/, '\n'));
       send(res, 200, '{"ok":true}', 'application/json; charset=utf-8');
-    } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
+    } catch (e) { send(res, 500, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
     return;
   }
 
