@@ -342,7 +342,11 @@ function pageSound() {
       el('span', { class: 'label' }, 'Awaken blank tags:'), sel('station.allow_fresh', cfg.allowFresh ? 'yes' : 'no', [['yes', 'yes'], ['no', 'no']]),
       el('span', { class: 'label' }, 'Blank tags colour:'), sel('station.fresh_colour', cfg.freshColour, [[0, 'by serial'], ...Array.from({ length: S.colorCount() }, (_, k) => [k + 1, S.text(`color.${k + 1}`, `Colour ${k + 1}`)])]),
       el('span', { class: 'label' }, 'Show counter:'), sel('station.show_counter', cfg.showCounter ? 'yes' : 'no', [['yes', 'yes'], ['no', 'no']])),
-    el('div', { class: 'row' }, el('span', { class: 'label' }, 'Event year:'), num('station.event_year', cfg.eventYear, 2024, 2045),
+    el('div', { class: 'row' }, el('span', { class: 'label' }, 'Event year:'),
+        el('input', { type: 'number', min: cfg.baseYear, max: cfg.baseYear + token.MAX_YEARS - 1, value: S.configOverrides()['station.event_year'] || cfg.eventYear, onchange: ev => {
+          s_msg = S.setConfig('station.event_year', ev.target.value) ? `Event year ${ev.target.value} saved - RELOAD the page to use it` : `The event year must be ${cfg.baseYear} to ${cfg.baseYear + token.MAX_YEARS - 1}`;
+          render();
+        } }),
       el('span', { class: 'label' }, 'Chapter every N loops:'), num('timing.chapter_every', cfg.chapterEvery, 0, 50),
       el('span', { class: 'label' }, `${s_opts.meterName || 'Meter'} goal:`), num('story.moon_goal', cfg.moonGoal, 1, 9999)),
     el('div', { class: 'row' }, el('span', { class: 'label' }, 'Odds % trick / rare / legendary:'),

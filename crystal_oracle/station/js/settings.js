@@ -94,9 +94,12 @@ export function loadConfig(iniText) {
   checkYear();
 }
 
-// The host menu changes a setting: applied now and remembered (config.ini stays untouched).
+// The host menu changes a setting: applied now (the event year: after a reload) and remembered (config.ini stays untouched).
 export function setConfig(key, value) {
-  if (!applyKV(key, value)) return false;
+  if (key === YEAR_KEY) {         // the crystals, the counters and the logs must change year together: at the next reload
+    const y = Number(value);
+    if (!Number.isInteger(y) || y < cfg.baseYear || y >= cfg.baseYear + MAX_YEARS) return false;
+  } else if (!applyKV(key, value)) return false;
   s_overrides[key] = String(value);
   try { localStorage.setItem(OVERRIDES_KEY, JSON.stringify(s_overrides)); } catch {}
   return true;

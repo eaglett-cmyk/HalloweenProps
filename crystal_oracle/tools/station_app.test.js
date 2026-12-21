@@ -258,3 +258,21 @@ test('without a year from config.ini or the menu nothing is written, cleared or 
   localStorage.m.clear(); drain();
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
+
+test('host menu: a new event year waits for the reload, so crystals and counters change together', async () => {
+  S.loadConfig('[station]\nevent_year = 2027'); await S.loadCounters();
+  const open = service.run();
+  click('Sound & mode');
+  const field = () => menu().all().find(e => e.tag === 'input' && e.attrs.min === 2026);
+  const set = value => field().on.change({ target: { value } });
+  for (const bad of ['', '2025', '2038', '27.5']) { set(bad); assert.match(menu().text, /must be 2026 to 2037/); }
+  assert.equal(S.configOverrides()['station.event_year'], undefined);
+  set('2028');
+  assert.match(menu().text, /2028 saved - RELOAD/);
+  assert.equal(field().attrs.value, '2028');
+  assert.equal(S.visitYear(), 2027);
+  click('Close'); await open;
+  S.loadConfig('[station]\nevent_year = 2027');                      // the reload
+  assert.equal(S.visitYear(), 2028);
+  localStorage.m.clear(); drain();
+});
