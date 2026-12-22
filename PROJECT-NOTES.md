@@ -1207,3 +1207,18 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
 - Compile-checked with arduino-cli (`esp32:esp32:esp32`, `-DPLINTH_LINK_WIFI=1`, a temp copy with a test
   token): builds, 76 % flash. **The real `firmware/crystal_plinth/wifi_secrets.h` has no `LINK_TOKEN` yet**, so
   the Wi-Fi build fails until one is added (see `wifi_secrets.example.h`). Never run on the real plinth.
+
+## 2026-12-21 — fixes from the 2026-12-21 code review (merged; station build `2026-12-21b`; firmware NOT flashed yet)
+  - The station server needs a restart and the iPad page a reload to use them. Firmware: flash the plinth with
+    `PLINTH_LINK_WIFI 1`; the Waveshare screen only if that rig is used. The firmware was compiled, not run on a board.
+  - The event year must come from `config.ini` or the host menu (a menu change applies at the next reload). If it is
+    unknown the show runs with a red SETTINGS NOT LOADED badge, writes no crystal, saves no visit and the meter stands
+    still; reload the page. The same happens if `config.ini` does not confirm the menu's year and the server did not
+    answer. The screen firmware does the same ("NO YEAR" at boot), so a screen without a card no longer writes crystals.
+  - The plinth stays on its Wi-Fi for 15 s after a drop before it tries the other network. The station opens a plinth
+    socket again after 6 s of silence, leaves out a file that takes over 3 s, and keeps refused log lines in
+    `events.log`.
+  - A Format confirmation ends when a crystal is set down or lifted. Batch mode and "Sim blank" end when you leave the
+    Crystals tab.
+  - Tests: `node --test tools/station_app.test.js tools/station_sync.test.js` (32). `station_e2e.js` and
+    `station_batch_test.js` need a card (`STATION_ASSETS`) and follow its `event_year`.
