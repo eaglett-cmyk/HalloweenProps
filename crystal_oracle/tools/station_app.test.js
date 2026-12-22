@@ -52,12 +52,12 @@ const removed = n => [...head(0x03), ...uidOf(n), 7];
 const writeReqs = sock => sock.sent.filter(b => b[3] === 0x82);
 const result = (req, status = 0) => [...head(0x04), req[19], req[20], status, 0, req[21]];
 
-let S, link, service, sock;
+let S, link, service, sim, sock;
 const drain = () => { const out = []; for (let ev; (ev = link.poll());) out.push(ev); return out; };
 run.before(async () => {
   S = await import('../station/js/settings.js');
   ({ link } = await import('../station/js/link.js'));
-  ({ service } = await import('../station/js/service.js'));
+  ({ service, sim } = await import('../station/js/service.js'));
   link.begin('plinth', 1, 'fixture');
   sock = sockets.at(-1); sock.open(); sock.say(hello(false)); drain();
 });
@@ -182,6 +182,39 @@ test('a socket the plinth never closed is given up and opened again', t => {
   assert.equal(link.online(), true);
   assert.equal(sockets.length, n + 2);
   drain();
+});
+
+// ---------------------------------------------------------------- the show, on a pretend canvas and a fast clock
+const anything = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 1 : k === 'width' ? 1 : anything()), set: () => true, apply: () => anything() });
+let stone = null;                                                    // what the plinth says is on it (null: say nothing)
+async function playShow(during) {
+  const { show } = await import('../station/js/show.js');
+  El.prototype.getContext = () => anything();
+  stone = false;
+  global.requestAnimationFrame = fn => setImmediate(() => { clock += 50; if (stone !== null) sock.say(hello(stone)); fn(); });
+  const idle = async () => { for (let i = 0; i < 20000; i++) { await tick(); const s = show.state(); if (s.seq === null && s.mode <= 1 && !s.hasNext) return; } assert.fail('the show did not come back to attract'); };
+  show.begin(new El('canvas'));
+  const running = show.start();
+  try { await during({ show, idle }); } finally { show.stop(); await running; stone = null; drain(); }
+}
+
+test('a simulated crystal pushed aside by a real one does not keep the tap blessings off', async () => {
+  S.loadConfig('[station]\nevent_year = 2027'); await S.loadCounters();
+  await playShow(async ({ show, idle }) => {
+    await idle();
+    show.simulate(sim.blankImage());
+    sock.say(placed(6)); stone = true;                               // both in one frame: only the real one plays
+    for (let i = 0; i < 20 && !show.state().seq; i++) await tick();
+    assert.equal(show.state().seq, 'awaken');
+    await idle();
+    assert.equal(S.counters.visits, 1);
+    sock.say(removed(6)); stone = false; await tick(); await tick();
+    assert.equal(link.tagPresent(), false);
+    show.simulate(sim.blankImage()); await tick(); await idle();     // one that does play goes as before
+    assert.equal(link.tagPresent(), false);
+    assert.equal(S.counters.visits, 1);
+  });
+  localStorage.m.clear();
 });
 
 // ---------------------------------------------------------------- the logs

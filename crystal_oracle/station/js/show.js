@@ -412,6 +412,8 @@ function handleReader(ev, t) {
     case 'Placed': {
       const same = q.active && q.c && token.sameUid(ev.tag.uid, ev.tag.uidLen, q.c.uid, q.c.uidLen);
       if (same && q.c.kind !== token.Kind.Unreadable) { onRepresented(ev.tag, t); break; }
+      // a practice crystal pushed aside by a real one never plays, so nothing else would lift it
+      if (s_hasNext && link.isSimUid(s_next.uid, s_next.uidLen) && !link.isSimUid(ev.tag.uid, ev.tag.uidLen)) link.simulateLifted();
       s_next = ev.tag; s_hasNext = true;
       break;
     }
