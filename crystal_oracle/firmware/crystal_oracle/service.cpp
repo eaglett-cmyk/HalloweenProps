@@ -1004,6 +1004,8 @@ void prepWriteDone(const ReaderEvent &ev, uint32_t now) {
 void prepPoll(uint32_t now) {
   static ReaderEvent ev;                 // ~180 B: off the loop stack
   for (uint8_t i = 0; i < PREP_EVENTS_PER_FRAME && reader::poll(ev); i++) {
+    // "Tap again" was about the crystal that was there when it was asked, never the next one
+    if (s.confirm == CF_FORMAT && (ev.type == ReaderEvt::Placed || ev.type == ReaderEvt::Removed)) s.confirm = CF_NONE;
     switch (ev.type) {
       case ReaderEvt::Placed:
         prepPlaced(ev.tag, now);

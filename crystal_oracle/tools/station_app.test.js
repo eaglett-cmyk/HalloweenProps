@@ -94,6 +94,31 @@ test('host menu: every part of a Format goes to the crystal it was started on', 
   click('Close'); await open; drain();
 });
 
+test('host menu: a Format confirmation is for the crystal it was asked for, never the next one', async () => {
+  const open = service.run();
+  click('Crystals');
+  const confirming = () => /Tap again to confirm/.test(menu().text);
+  const swaps = [() => sock.say(placed(2, OURS(1))),                                  // swapped, the lift was never heard
+    () => { sock.say(removed(1)); sock.say(placed(2, OURS(1))); }, () => sock.say(removed(1))];
+  for (const swap of swaps) {
+    sock.say(placed(1)); await pump(150);
+    click('Format'); assert.ok(confirming());
+    sock.sent.length = 0;
+    swap(); await pump(150);
+    assert.equal(confirming(), false);
+    assert.equal(writeReqs(sock).length, 0);
+    sock.say(removed(2)); sock.say(removed(1)); await pump(150);
+  }
+  click('Format'); sock.say(placed(2, OURS(1))); await pump(150);                     // asked for with nothing on the reader
+  assert.equal(confirming(), false);
+  click('Format'); click('Tap again to confirm'); await tick();                       // asked again: this crystal
+  assert.equal(writeReqs(sock)[0].slice(8, 15).join(), uidBytes(2));
+  sock.say(result(writeReqs(sock)[0])); await pump(150);
+  for (const b of writeReqs(sock).slice(1)) { sock.say(result(b)); await pump(150); }
+  sock.say(removed(2)); await pump(150);
+  click('Close'); await open; drain();
+});
+
 test('host menu: batch mode does not survive closing the menu or leaving the tab', async () => {
   for (const leave of ['Close', 'Reader']) {
     let open = service.run();

@@ -155,6 +155,8 @@ function pump() {
   for (let i = 0; i < 16; i++) {
     const ev = link.poll();
     if (!ev) break;
+    // "Tap again to confirm" was about the crystal that was there when it was asked, never the next one
+    if (s_armed.format && (ev.type === 'Placed' || ev.type === 'Removed')) { s_armed = {}; render(); }
     switch (ev.type) {
       case 'Placed':
         s_img = ev.tag; s_stale = false; s_sim = link.isSimUid(ev.tag.uid, ev.tag.uidLen);
