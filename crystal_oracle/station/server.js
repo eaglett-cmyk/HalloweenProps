@@ -169,7 +169,10 @@ async function handler(req, res) {
         // A wiped state.json carries a resetId; a page loaded before the wipe still holds the old
         // counters and must not write them back (reload it and it picks up the clean copy).
         let cur = null;
-        try { cur = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+        try { cur = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }   // (a wipe written with a BOM counts too)
+        catch (e) {   // no file yet or a damaged one: this save starts it. One that can't be read now may hold a wipe
+          if (e.code && e.code !== 'ENOENT') { send(res, 500, JSON.stringify({ error: 'state not readable: ' + e.code }), 'application/json; charset=utf-8'); return; }
+        }
         if (cur && cur.resetId && incoming.resetId !== cur.resetId) {
           send(res, 409, JSON.stringify({ error: 'state was reset - reload the page' }), 'application/json; charset=utf-8');
           return;

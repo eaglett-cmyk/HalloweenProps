@@ -13,7 +13,7 @@ import { show } from './show.js';
 import * as fx from './fx.js';
 import { service, sim } from './service.js';
 
-const BUILD = '2026-12-21b';
+const BUILD = '2026-12-22a';
 // page errors go to the station's events.log too (the iPad has no console in Guided Access)
 document.getElementById('start-reload').addEventListener('click', () => location.reload());
 window.addEventListener('error', e => { try { vlog.event(`page error: ${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`); } catch {} });

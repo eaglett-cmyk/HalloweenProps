@@ -415,6 +415,25 @@ test('a year set in the host menu after a season reset is still there after the 
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
 
+test('host menu: a tab left open since last season saves only the setting that was changed', async () => {
+  const reset = { station: { crystals: 58, awakened: 40 }, tonight: { year: 2027 }, resetId: 'season-2027', savedAt: '2027-09-01T00:00:00.000Z' };
+  const other = await import('../station/js/settings.js?tab=2');       // another tab of the same browser
+  const CARD = '[station]\nevent_year = 2027';
+  localStorage.m.clear();
+  localStorage.setItem('station.cfgOverrides', '{"station.event_year":"2026","station.volume":"60"}');
+  S.loadConfig(CARD); await S.loadCounters();                          // the old tab, before the reset
+  assert.equal(S.visitYear(), 2026);
+  server = () => ({ ok: true, status: 200, json: async () => reset });
+  other.loadConfig(CARD); await other.loadCounters();
+  other.setConfig('station.brightness', '40');
+  S.setConfig('station.volume', '30');                                 // the old tab again
+  other.loadConfig(CARD); await other.loadCounters();                  // the new tab is reloaded
+  assert.equal(other.visitYear(), 2027);
+  assert.deepEqual(other.configOverrides(), { 'station.volume': '30', 'station.brightness': '40' });
+  localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
 test('counters: blessings counted while the server was away survive a reload', async () => {
   const state = (crystals, noCrystal, time, extra) => ({ station: { crystals, awakened: 0 }, tonight: { year: 2027, noCrystal }, savedAt: `2027-10-31T${time}:00.000Z`, ...extra });
   S.loadConfig('[station]\nevent_year = 2027');

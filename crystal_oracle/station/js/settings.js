@@ -89,12 +89,14 @@ export function yearDoubt() { return s_yearDoubt; }
 export function visitYear() { return s_yearKnown ? cfg.eventYear : cfg.baseYear + MAX_YEARS; }
 export function configLoaded() { return parseIni(s_iniText).size > 0; }
 
+function storedOverrides() { try { return JSON.parse(localStorage.getItem(OVERRIDES_KEY) || '{}') || {}; } catch { return {}; } }
+
 // Defaults + config.ini text (may be '') + the host menu's saved overrides.
 let s_iniText = '';
 export function loadConfig(iniText) {
   s_iniText = iniText || '';
   for (const [k, v] of parseIni(iniText)) applyKV(k, v);
-  try { s_overrides = JSON.parse(localStorage.getItem(OVERRIDES_KEY) || '{}') || {}; } catch { s_overrides = {}; }
+  s_overrides = storedOverrides();
   for (const k of Object.keys(s_overrides)) applyKV(k, s_overrides[k]);
   checkYear();
 }
@@ -106,7 +108,8 @@ export function setConfig(key, value) {
     if (!Number.isInteger(y) || y < cfg.baseYear || y >= cfg.baseYear + MAX_YEARS) return false;
   } else if (!applyKV(key, value)) return false;
   s_overrides[key] = String(value);
-  try { localStorage.setItem(OVERRIDES_KEY, JSON.stringify(s_overrides)); } catch {}
+  // Only this setting: another tab may have changed the rest since, or dropped last season's year (loadCounters).
+  try { localStorage.setItem(OVERRIDES_KEY, JSON.stringify({ ...storedOverrides(), [key]: String(value) })); } catch {}
   return true;
 }
 export function clearOverrides() { s_overrides = {}; try { localStorage.removeItem(OVERRIDES_KEY); } catch {} }
