@@ -1222,3 +1222,7 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
     Crystals tab.
   - Tests: `node --test tools/station_app.test.js tools/station_sync.test.js` (32). `station_e2e.js` and
     `station_batch_test.js` need a card (`STATION_ASSETS`) and follow its `event_year`.
+  - 2026-12-22 (station build `2026-12-22a`, merged): a save is refused (500) while `state.json` can't be read, a reset
+    file written by PowerShell (with a BOM) counts, and the host menu saves only the setting that was changed. Station
+    tests: 34. Reload the station page at next use. Left: a tab left open since last season can still save its numbers
+    while `state.json` is damaged, or keep its year when two tabs load at the same moment after a reset: open one tab.
