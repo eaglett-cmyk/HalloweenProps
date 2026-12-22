@@ -72,7 +72,8 @@ function applyKV(key, value) {
 
 // The Halloween we are in has to come from config.ini or the host menu. The built-in default is a past
 // season's: written on the crystals it would spoil that year's visits. Until it is known the show runs,
-// but no crystal is written and nothing is counted (loadCounters / saveCounters).
+// but no crystal is written, no visit is saved (loadCounters / saveCounters) and the meter stands still. The counters
+// still run while the page is open: the prize pacing goes by them.
 const YEAR_KEY = 'station.event_year';
 let s_yearKnown = false, s_yearDoubt = '';
 function checkYear() {
@@ -81,7 +82,7 @@ function checkYear() {
   s_yearKnown = said && cfg.eventYear >= cfg.baseYear && cfg.eventYear < cfg.baseYear + MAX_YEARS;
 }
 export function yearKnown() { return s_yearKnown; }
-// The host menu's year when it cannot be trusted ('' = no doubt): it is not the one in config.ini, and the server
+// The host menu's year when it cannot be trusted ('' = no doubt): config.ini does not say the same, and the server
 // did not say whether the season was reset since it was set (loadCounters). The year is unknown until a reload.
 export function yearDoubt() { return s_yearDoubt; }
 // The year for reading and writing crystals; unknown = one with no slot on them (nothing played yet, nothing written).

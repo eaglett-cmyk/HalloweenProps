@@ -78,8 +78,10 @@ Differs because it is a browser:
 * **No hardware badges** for the TF card: "NO TF CARD" means the server found no assets.
 * **Which Halloween it is** must come from `config.ini` (or *Sound & mode → Event year*, which applies at the
   next reload). If the file does not load after three tries, the start screen says so in red and the show wears a
-  red SETTINGS NOT LOADED badge: it plays on, but no crystal is written and nothing is counted. Reload the page.
-  The screen firmware does the same ("NO YEAR" on the boot screen, SETTINGS NOT READ badge).
+  red SETTINGS NOT LOADED badge: it plays on, but no crystal is written, no visit is saved and the meter stands
+  still. Reload the page. The screen firmware does the same ("NO YEAR" on the boot screen, SETTINGS NOT READ badge).
+  The same happens when `config.ini` does not confirm the menu's year and the server did not answer: it may be last
+  season's. A reload settles it.
 * A plinth socket that goes silent is given up after 6 s and opened again; a voice line or clip that takes longer
   than 3 s to load is left out of its step.
 * **Log lines** wait in the page until the server takes them. One it refuses for good (that year is archived) is

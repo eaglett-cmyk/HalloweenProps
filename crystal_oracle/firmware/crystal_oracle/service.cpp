@@ -577,7 +577,7 @@ void pageTonight(uint32_t now) {
   const uint16_t goal = cfg.moonGoal ? cfg.moonGoal : 1;
   const uint32_t phase = c.moonFull ? 8u : (uint32_t)c.moonPoints * 8u / goal;
   if (!settings::yearKnown())
-    text(X0, (int16_t)(y + 26), "config.ini not read: year not known, nothing is written or counted", FONT_S, C_BAD);
+    text(X0, (int16_t)(y + 26), "config.ini not read: year not known, nothing is written or saved", FONT_S, C_BAD);
   else textf(X0, (int16_t)(y + 26), FONT_S, c.moonFull ? C_GOOD : C_DIM,
         "Year %u  -  chapter %u   |   %s %u / %u  (phase %lu of 8)%s", cfg.eventYear, cfg.chapter, s.meter,
         c.moonPoints, goal, (unsigned long)(phase > 8 ? 8 : phase), c.moonFull ? "  FULL" : "");

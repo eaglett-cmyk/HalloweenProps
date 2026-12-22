@@ -941,6 +941,7 @@ bool moonFinalePending() {
 
 // +1 meter point (a crystal visit that rolled, or a no-crystal blessing).
 void moonAddPoint() {
+  if (!settings::yearKnown()) return;   // nothing of tonight is saved then: no finale that a reboot would play again
   Counters &k = counters::c;
   if (k.moonPoints < 0xFFFF) k.moonPoints++;
   s_moonPulseAt = millis();

@@ -13,7 +13,7 @@ import { show } from './show.js';
 import * as fx from './fx.js';
 import { service, sim } from './service.js';
 
-const BUILD = '2026-12-21a';
+const BUILD = '2026-12-21b';
 // page errors go to the station's events.log too (the iPad has no console in Guided Access)
 document.getElementById('start-reload').addEventListener('click', () => location.reload());
 window.addEventListener('error', e => { try { vlog.event(`page error: ${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`); } catch {} });
@@ -94,7 +94,7 @@ async function boot() {
   S.loadWords(captionsTxt);
   await S.loadCounters();
   vlog.begin(S.yearKnown() ? cfg.eventYear : 0);
-  const warning = S.yearDoubt() ? `The host menu's event year (${S.yearDoubt()}) differs from config.ini, and the station server did not answer. The show runs, but NO crystal is written and no visit is saved. Reload the page.`
+  const warning = S.yearDoubt() ? `The host menu's event year (${S.yearDoubt()}) is not confirmed by config.ini, and the station server did not answer. The show runs, but NO crystal is written and no visit is saved. Reload the page.`
     : !S.yearKnown() ? 'config.ini did not load, or its event_year is wrong. The show runs, but NO crystal is written and no visit is saved.'
     : !S.configLoaded() ? 'config.ini did not load. The show runs with the built-in odds and settings.' : '';
   if (warning) {

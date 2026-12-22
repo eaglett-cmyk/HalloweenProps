@@ -217,6 +217,25 @@ test('a simulated crystal pushed aside by a real one does not keep the tap bless
   localStorage.m.clear();
 });
 
+test('without a year the meter stands still and never plays its finale', async () => {
+  const visit = async (ini, uids) => {
+    localStorage.m.clear();
+    S.loadConfig(ini); await S.loadCounters();
+    await playShow(async ({ idle }) => {
+      await idle();
+      for (const n of uids) {
+        sock.say(placed(n)); stone = true; await tick(); await tick(); await idle();
+        sock.say(removed(n)); stone = false; await tick(); await tick(); await idle();
+      }
+    });
+    return [S.counters.moonPoints, S.counters.moonFull];
+  };
+  assert.deepEqual(await visit('[story]\nmoon_goal = 2', [7, 8, 9]), [0, false]);
+  assert.equal(S.counters.visits, 3);                                // still known while the page is open: the prize pacing uses it
+  assert.deepEqual(await visit('[station]\nevent_year = 2027\n[story]\nmoon_goal = 2', [7, 8, 9]), [3, true]);
+  S.loadConfig('[story]\nmoon_goal = 50'); localStorage.m.clear();
+});
+
 // ---------------------------------------------------------------- the logs
 test('a log line the server refuses for good does not hold back the lines behind it', async () => {
   const { vlog } = await import('../station/js/vlog.js');
@@ -358,7 +377,7 @@ test('a menu year that differs from the card writes nothing while the server can
     assert.equal(localStorage.getItem('station.state'), before);
   }
   const open = service.run();
-  assert.match(menu().text, /2026.*differs from config\.ini/);
+  assert.match(menu().text, /2026.*not confirmed by config\.ini/);
   click('Close'); await open;
   await boot(CARD, down[0], '2027'); assert.equal(S.visitYear(), 2027);      // they agree: play on without the server
   await boot(CARD, down[0], ''); assert.equal(S.visitYear(), 2027);

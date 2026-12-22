@@ -76,7 +76,8 @@ extern Settings cfg;
 bool load();     // defaults + /oracle/config.ini (missing file = defaults, returns false)
 bool save();     // rewrite /oracle/config.ini from cfg (service-menu changes); keeps a .bak
 // Did config.ini say which Halloween this is? The built-in year is a past season's: until it did, the show
-// runs but no crystal is written and nothing is counted (save() and counters::save() do nothing).
+// runs but no crystal is written, no visit is saved (save() and counters::save() do nothing) and the meter
+// stands still. The counters still run until the reboot: the prize pacing goes by them.
 bool yearKnown();
 uint16_t visitYear();   // the year for token:: reads and writes; unknown = one with no slot on the crystal
 

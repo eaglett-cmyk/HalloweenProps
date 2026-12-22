@@ -295,6 +295,7 @@ function webApply(nowMs) {   // attract only: never during a crystal, a chapter,
   S.saveCounters();
 }
 function moonAddPoint() {
+  if (!S.yearKnown()) return;     // nothing of tonight is saved then: no finale that a reload would play again
   if (counters.moonPoints < 0xFFFF) counters.moonPoints++;
   s_moonPulseAt = now() || 1;
   updateMoonTarget(s_moonPulseAt);
