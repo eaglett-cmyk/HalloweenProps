@@ -302,6 +302,67 @@ test('host menu: a new event year waits for the reload, so crystals and counters
   localStorage.m.clear(); drain();
 });
 
+test('a menu year that differs from the card writes nothing while the server cannot say if the season was reset', async () => {
+  const saved = { station: { crystals: 58, awakened: 40 }, tonight: { year: 2026, visits: 30 }, resetId: 'season-2026', savedAt: '2026-11-01T02:00:00.000Z' };
+  const reset = { station: { crystals: 58, awakened: 40 }, tonight: { year: 2027 }, resetId: 'season-2027', savedAt: '2027-09-01T00:00:00.000Z' };
+  const boot = async (ini, answer, menuYear = '2026') => {
+    localStorage.m.clear();
+    localStorage.setItem('station.state', JSON.stringify(saved));
+    if (menuYear) localStorage.setItem('station.cfgOverrides', JSON.stringify({ 'station.event_year': menuYear }));
+    server = answer;
+    S.loadConfig(ini); await S.loadCounters();
+  };
+  const CARD = '[station]\nevent_year = 2027';
+  const down = [() => { throw new TypeError('Load failed'); }, () => ({ ok: false, status: 503 })];
+  for (const answer of down) for (const ini of [CARD, '']) {
+    await boot(ini, answer);
+    assert.equal(S.yearKnown(), false);
+    assert.equal(S.yearDoubt(), '2026');
+    assert.equal(S.visitYear(), 2038);                               // no slot on a crystal
+    assert.equal(S.counters.visits, 0);
+    const before = localStorage.getItem('station.state');
+    S.saveCounters();
+    assert.equal(localStorage.getItem('station.state'), before);
+  }
+  const open = service.run();
+  assert.match(menu().text, /2026.*differs from config\.ini/);
+  click('Close'); await open;
+  await boot(CARD, down[0], '2027'); assert.equal(S.visitYear(), 2027);      // they agree: play on without the server
+  await boot(CARD, down[0], ''); assert.equal(S.visitYear(), 2027);
+  await boot(CARD, () => ({ ok: true, status: 200, json: async () => reset }));   // the reload once it answers
+  assert.equal(S.visitYear(), 2027);
+  assert.equal(S.yearDoubt(), '');
+  await boot(CARD, () => ({ ok: true, status: 200, json: async () => saved }));   // no reset: the host's choice stands
+  assert.equal(S.visitYear(), 2026);
+  assert.equal(S.counters.visits, 30);
+  localStorage.m.clear(); drain();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
+test('a year set in the host menu after a season reset is still there after the reload', async () => {
+  const reset = { station: { crystals: 58, awakened: 40 }, tonight: { year: 2027, visits: 3 }, resetId: 'season-2027', savedAt: '2027-09-01T00:00:00.000Z' };
+  server = () => ({ ok: true, status: 200, json: async () => reset });
+  const reload = async () => { S.loadConfig(''); await S.loadCounters(); };        // config.ini never loads
+  const old = JSON.stringify({ ...reset, station: { crystals: 99, awakened: 1 }, resetId: 'season-2026' });
+  for (const browser of [null, old]) {                              // cleared, or with last season's numbers
+    localStorage.m.clear();
+    if (browser) localStorage.setItem('station.state', browser);
+    localStorage.setItem('station.cfgOverrides', '{"station.event_year":"2026","odds.rare_pct":"99"}');
+    await reload();
+    assert.deepEqual(S.configOverrides(), {});                      // last season's choices go, once
+    assert.equal(S.yearKnown(), false);
+    assert.equal(S.setConfig('station.event_year', '2027'), true);
+    for (let i = 0; i < 2; i++) {
+      await reload();
+      assert.equal(S.visitYear(), 2027);
+      assert.equal(S.counters.visits, 3);
+      assert.equal(S.counters.stationCrystals, 58);                 // never last season's copy
+    }
+  }
+  localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
 test('counters: blessings counted while the server was away survive a reload', async () => {
   const state = (crystals, noCrystal, time, extra) => ({ station: { crystals, awakened: 0 }, tonight: { year: 2027, noCrystal }, savedAt: `2027-10-31T${time}:00.000Z`, ...extra });
   S.loadConfig('[station]\nevent_year = 2027');

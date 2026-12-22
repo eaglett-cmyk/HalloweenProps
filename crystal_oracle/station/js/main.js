@@ -94,7 +94,8 @@ async function boot() {
   S.loadWords(captionsTxt);
   await S.loadCounters();
   vlog.begin(S.yearKnown() ? cfg.eventYear : 0);
-  const warning = !S.yearKnown() ? 'config.ini did not load, or its event_year is wrong. The show runs, but NO crystal is written and nothing is counted.'
+  const warning = S.yearDoubt() ? `The host menu's event year (${S.yearDoubt()}) differs from config.ini, and the station server did not answer. The show runs, but NO crystal is written and no visit is saved. Reload the page.`
+    : !S.yearKnown() ? 'config.ini did not load, or its event_year is wrong. The show runs, but NO crystal is written and no visit is saved.'
     : !S.configLoaded() ? 'config.ini did not load. The show runs with the built-in odds and settings.' : '';
   if (warning) {
     warnEl.querySelector('span').textContent = warning;

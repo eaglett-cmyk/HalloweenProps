@@ -74,12 +74,16 @@ function applyKV(key, value) {
 // season's: written on the crystals it would spoil that year's visits. Until it is known the show runs,
 // but no crystal is written and nothing is counted (loadCounters / saveCounters).
 const YEAR_KEY = 'station.event_year';
-let s_yearKnown = false;
+let s_yearKnown = false, s_yearDoubt = '';
 function checkYear() {
+  s_yearDoubt = '';
   const said = [parseIni(s_iniText).get(YEAR_KEY), s_overrides[YEAR_KEY]].some(v => parseInt(v, 10) === cfg.eventYear);
   s_yearKnown = said && cfg.eventYear >= cfg.baseYear && cfg.eventYear < cfg.baseYear + MAX_YEARS;
 }
 export function yearKnown() { return s_yearKnown; }
+// The host menu's year when it cannot be trusted ('' = no doubt): it is not the one in config.ini, and the server
+// did not say whether the season was reset since it was set (loadCounters). The year is unknown until a reload.
+export function yearDoubt() { return s_yearDoubt; }
 // The year for reading and writing crystals; unknown = one with no slot on them (nothing played yet, nothing written).
 export function visitYear() { return s_yearKnown ? cfg.eventYear : cfg.baseYear + MAX_YEARS; }
 export function configLoaded() { return parseIni(s_iniText).size > 0; }
@@ -217,7 +221,7 @@ export const counters = {
   tier: [0, 0, 0, 0], rareGiven: 0, legendGiven: 0, writeFails: 0, moonPoints: 0, moonFull: false,
   webPoints: 0,   // meter points from the website's games (web_beacon), kept apart from moonPoints (the site reads those x10)
 };
-const STATE_KEY = 'station.state';
+const STATE_KEY = 'station.state', RESET_KEY = 'station.resetSeen';   // the last reset whose overrides were dropped
 let s_cntYear = 0;
 let s_resetId = '';     // the server state's resetId: a wipe on the server (new id) beats this browser's copy
 let s_saveTimer = 0;
@@ -259,10 +263,17 @@ export async function loadCounters() {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (r.ok) { remote = await r.json(); s_lastServerOk = true; }
   } catch { s_lastServerOk = false; }
-  // The server was wiped (state.json carries a resetId this browser hasn't seen): take the server's
-  // copy, and drop the host menu's Odds + event year overrides so config.ini's count again.
+  const menuYear = s_overrides[YEAR_KEY];
+  if (!remote && s_yearKnown && menuYear !== undefined && parseInt(parseIni(s_iniText).get(YEAR_KEY), 10) !== cfg.eventYear) {
+    s_yearKnown = false; s_yearDoubt = menuYear;     // maybe last season's
+    year = s_cntYear = 0;
+  }
+  // The server was wiped (state.json carries a resetId this browser's numbers don't have): take the server's
+  // copy, and - once per reset - drop the host menu's Odds + event year overrides so config.ini's count again.
   const wiped = !!(remote && remote.resetId && (!local || local.resetId !== remote.resetId));
-  if (wiped) {
+  let seen = null;
+  try { seen = localStorage.getItem(RESET_KEY); } catch {}
+  if (wiped && seen !== remote.resetId) {
     const reset = k => k.startsWith('odds.') || k === 'station.event_year';
     const dropped = Object.keys(s_overrides).filter(reset);
     if (dropped.length) {
@@ -273,6 +284,7 @@ export async function loadCounters() {
       checkYear();
       year = s_cntYear = s_yearKnown ? cfg.eventYear : 0;
     }
+    try { localStorage.setItem(RESET_KEY, remote.resetId); } catch {}
   }
   const ahead = () => (local.station.crystals | 0) - (remote.station.crystals | 0) || (Date.parse(local.savedAt) || 0) - (Date.parse(remote.savedAt) || 0);
   const pick = (remote && remote.station) ? ((!wiped && local && local.station && ahead() > 0) ? local : remote) : local;

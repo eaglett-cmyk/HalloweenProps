@@ -196,7 +196,8 @@ function pageTonight() {
   const name = s_opts.meterName || 'Meter';
   return el('div', { class: 'page' },
     el('h2', {}, S.yearKnown() ? `Tonight ${cfg.eventYear}` : 'Tonight (year not known)'),
-    S.yearKnown() ? null : el('p', { class: 'msg' }, 'config.ini did not load, or its event_year is wrong: no crystal is written and nothing is counted. ',
+    S.yearKnown() ? null : el('p', { class: 'msg' }, (S.yearDoubt() ? `The event year set in this menu (${S.yearDoubt()}) differs from config.ini, and the station server did not answer when the page loaded`
+      : 'config.ini did not load, or its event_year is wrong') + ': no crystal is written and no visit is saved. ',
       el('button', { class: 'btn danger', onclick: () => location.reload() }, 'Reload the page')),
     kv([['Crystal visits that rolled', counters.visits], ['Awakened (first visits)', counters.awakened], ['Returning', counters.returning],
         ['Already played (replays)', counters.replays], ['Blessings (no crystal)', counters.noCrystal], ['Unreadable (sleepy)', counters.sleepy], ['Foreign tags', counters.foreign],

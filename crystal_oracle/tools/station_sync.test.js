@@ -237,3 +237,11 @@ test('the log endpoint says whose fault it is: 400 a bad line, 409 an archived y
   assert.equal((await post({ fs: disk }, line)).code, 500);
   assert.equal((await post({ fs: { ...disk, existsSync: p => /_halloween_2026$/.test(p) } }, line)).code, 409);
 });
+
+test('a state file that cannot be read is an error, only a missing one is an empty state', async () => {
+  const get = code => request(load('../station/server.js', {}, { fs: { existsSync: () => false, readFile: (f, enc, done) => done(Object.assign(new Error(code), { code })) } }).handler, 'GET', '/api/state');
+  assert.equal((await get('EBUSY')).code, 500);
+  const missing = await get('ENOENT');
+  assert.equal(missing.code, 200);
+  assert.equal(String(missing.text), '{}');
+});

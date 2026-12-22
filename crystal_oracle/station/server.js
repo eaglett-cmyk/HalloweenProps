@@ -149,7 +149,8 @@ async function handler(req, res) {
   if (p === '/api/state') {
     const file = path.join(STATE_DIR, 'state.json');
     if (req.method === 'GET') {
-      fs.readFile(file, 'utf8', (err, txt) => send(res, 200, err ? '{}' : txt, 'application/json; charset=utf-8'));
+      // no file yet = an empty state; one that can't be read must not look like it (the page would miss a season reset)
+      fs.readFile(file, 'utf8', (err, txt) => send(res, err && err.code !== 'ENOENT' ? 500 : 200, err ? '{}' : txt, 'application/json; charset=utf-8'));
       return;
     }
     if (req.method === 'PUT' || req.method === 'POST') {
