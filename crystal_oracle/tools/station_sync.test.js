@@ -198,6 +198,27 @@ test('Beacon enforces the station counter limit', async () => {
   assert.equal(JSON.parse((await request(handler, 'GET', '/api/beacon')).text).travelers, 65535);
 });
 
+test('a save from before a season reset is refused, also while the state file cannot be read', async () => {
+  const file = path.resolve('../station', 'state', 'state.json');
+  const put = resetId => request(handler, 'PUT', '/api/state', JSON.stringify({ savedAt, tonight, resetId }));
+  const wiped = JSON.stringify({ tonight, resetId: 'season-2' });
+  const files = new Map([[file, wiped]]);
+  let broken = '';
+  const fs = { existsSync: () => false, mkdirSync() {}, writeFileSync: (f, t) => files.set(f, t), renameSync(a, b) { files.set(b, files.get(a)); files.delete(a); },
+    readFileSync(f) { const code = broken || (files.has(f) ? '' : 'ENOENT'); if (code) throw Object.assign(new Error(code), { code }); return files.get(f); } };
+  const { handler } = load('../station/server.js', {}, { fs });
+  for (broken of ['EBUSY', 'EIO', 'EACCES']) for (const id of ['season-1', 'season-2']) assert.equal((await put(id)).code, 500);
+  broken = '';
+  assert.equal((await put('season-1')).code, 409);
+  files.set(file, '\uFEFF' + wiped);                                 // the wipe written by a tool that adds a BOM
+  assert.equal((await put('season-1')).code, 409);
+  assert.deepEqual([...files], [[file, '\uFEFF' + wiped]]);          // nothing written so far
+  assert.equal((await put('season-2')).code, 200);
+  files.set(file, '');                                               // cut off by a power failure: the next save mends it
+  assert.equal((await put('season-2')).code, 200);
+  assert.equal(JSON.parse(files.get(file)).resetId, 'season-2');
+});
+
 test('an empty asset or a disk error ends that answer, not the server', async t => {
   const http = require('node:http'), fs = require('node:fs'), os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-assets-'));
