@@ -278,7 +278,7 @@ async function webPoll() {
   try {
     const r = await fetch('/api/web_beacon', { cache: 'no-store', signal: ctl.signal });
     const j = r.ok ? await r.json() : null;
-    if (j && j.year === cfg.eventYear && Number.isFinite(j.web)) s_webStaged = Math.max(s_webStaged, Math.floor(j.web / WEB_SPARKS_PER_POINT));
+    if (j && S.yearKnown() && j.year === cfg.eventYear && Number.isFinite(j.web)) s_webStaged = Math.max(s_webStaged, Math.floor(j.web / WEB_SPARKS_PER_POINT));
   } catch { /* the show goes on exactly as without it */ }
   clearTimeout(to); s_webBusy = false;
 }
@@ -295,6 +295,7 @@ function webApply(nowMs) {   // attract only: never during a crystal, a chapter,
   S.saveCounters();
 }
 function moonAddPoint() {
+  if (!S.yearKnown()) return;     // nothing of tonight is saved then: no finale that a reload would play again
   if (counters.moonPoints < 0xFFFF) counters.moonPoints++;
   s_moonPulseAt = now() || 1;
   updateMoonTarget(s_moonPulseAt);
@@ -412,6 +413,8 @@ function handleReader(ev, t) {
     case 'Placed': {
       const same = q.active && q.c && token.sameUid(ev.tag.uid, ev.tag.uidLen, q.c.uid, q.c.uidLen);
       if (same && q.c.kind !== token.Kind.Unreadable) { onRepresented(ev.tag, t); break; }
+      // a practice crystal pushed aside by a real one never plays, so nothing else would lift it
+      if (s_hasNext && link.isSimUid(s_next.uid, s_next.uidLen) && !link.isSimUid(ev.tag.uid, ev.tag.uidLen)) link.simulateLifted();
       s_next = ev.tag; s_hasNext = true;
       break;
     }
@@ -457,7 +460,7 @@ function pollInputs(t) {
 
 // ---------------------------------------------------------------- voice sequencing
 async function startNextPart(t) {
-  const st = s_step;
+  const st = s_step, run = s_run;
   while (s_run.part < st.nVoice) {
     const i = s_run.part;
     if (st.partNotBefore[i] > t) return;
@@ -466,7 +469,7 @@ async function startNextPart(t) {
     if (r.v) {
       const path = voicePath(r.group, r.v);
       const d = await audio.voice(path);
-      if (st !== s_step) return;                    // the step ended while decoding
+      if (st !== s_step || run.over) return;        // the step ended while decoding
       if (d) {
         if (!s_run.variant) s_run.variant = r.v;
         s_run.speaking = true; s_run.anySpoke = true; s_run.lastStarted = i;
@@ -631,6 +634,7 @@ function drawBadges(nowMs) {
   if (rushNow) parts.push(s_w.uiRush);
   if (cfg.reader !== S.READER.NONE && !link.online()) { parts.push(s_w.uiAsleep); colour = 0xEF4444; }
   if (!media.sdOk()) { parts.push(s_w.uiNoCard); colour = 0xEF4444; }
+  if (!S.yearKnown()) { parts.push(s_w.uiNoConfig); colour = 0xEF4444; }
   if (parts.length) fx.hostBadge(parts.join(' | '), colour);
 }
 function bowlVisible(t) {
@@ -782,12 +786,19 @@ async function stepChestEmpty() {
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 
 // Runs s_step until it finishes. Resolves false if an event interrupted it.
+// A step waits this long for its first voice line, and as long for its clip. Then it goes on without them (the
+// line may still join in): a file that hangs on bad Wi-Fi must not freeze the show.
+const ASSET_WAIT_MS = 3000, LATE = Symbol('late');
+const inTime = p => { let to; return Promise.race([p, new Promise(r => { to = setTimeout(r, ASSET_WAIT_MS, LATE); })]).finally(() => clearTimeout(to)); };
 async function runStep() {
   const st = s_step;
   s_mode = st.mode; s_endStep = false; s_run = newRun(); s_clipFails = 0; s_stillFailed = false; s_bowlFirstT = -1;
   s_seq.fxNext = 0; s_seq.fxDone = false;
   s_stepT0 = now();
-  await startNextPart(0);                         // the voice's variant picks the visual variant
+  const run = s_run;
+  run.starting = true;
+  const first = startNextPart(0).finally(() => { run.starting = false; });
+  if (await inTime(first) === LATE) vlog.event(`voice ${st.voice[run.part]} still loading, the step starts without it`);   // its variant picks the visual variant
   s_vis = { kind: 'none', path: '', stem: '' }; s_visBase = '';
   const vv = st.visVariant || s_run.variant;
   for (const id of st.vis) {
@@ -796,9 +807,9 @@ async function runStep() {
     if (v.kind !== 'none') { s_vis = v; s_visBase = id; break; }
   }
   if (s_vis.kind === 'clip') {
-    const ok = await s_clip.open(s_vis.path);
+    const ok = await inTime(s_clip.open(s_vis.path));
     if (st !== s_step) return false;
-    if (!ok) { vlog.event(`clip ${s_vis.path} won't open, using the fallback`); s_vis = { kind: 'none', path: '', stem: '' }; }
+    if (ok !== true) { s_clip.close(); vlog.event(`clip ${s_vis.path} ${ok === LATE ? 'still loading' : "won't open"}, using the fallback`); s_vis = { kind: 'none', path: '', stem: '' }; }
     else if (st.minFromClip) { st.minMs = Math.max(st.minMs, s_clip.durationMs()); if (st.maxMs < st.minMs) st.maxMs = st.minMs; }
   }
   if (s_vis.kind === 'none') s_visBase = '';
@@ -827,7 +838,8 @@ async function runStep() {
     if (!s_running) { completed = false; break; }
   }
   if (s_clip.isOpen()) s_clip.close();
-  if (!completed) audio.voiceStop();
+  run.over = true;
+  if (!completed || run.starting) audio.voiceStop();   // starting: a line that never got loaded in time
   else if (s_run.speaking && audio.voiceBusy()) console.log(`[show] voice ${s_run.path} cut by the ${st.maxMs} ms cap (${audio.voiceRemainingMs()} ms left)`);
   return completed;
 }
@@ -1038,9 +1050,9 @@ function decideAndWrite(fill) {
   q.decided = true;
   q.rankAfter = clampRank(q.o.rank);
   noteGroupColour(q.c.anonId, q.colorIdx, t);
-  q.writes = token.buildVisitWrites(q.c, cfg.eventYear, cfg.baseYear, q.o.number, q.o.tier, q.o.flags, cfg.chapter, cfg.ndefUrl);
+  q.writes = token.buildVisitWrites(q.c, S.visitYear(), cfg.baseYear, q.o.number, q.o.tier, q.o.flags, cfg.chapter, cfg.ndefUrl);
   q.nWrites = q.writes.length;
-  if (!q.nWrites) { q.noWrites = true; vlog.event(`no tag write built (year ${cfg.eventYear}, base ${cfg.baseYear}, crystal ${q.c.anonId.toString(16)}) - shown anyway`); return; }
+  if (!q.nWrites) { q.noWrites = true; vlog.event(`no tag write built (year ${S.yearKnown() ? cfg.eventYear : 'not known'}, base ${cfg.baseYear}, crystal ${q.c.anonId.toString(16)}) - shown anyway`); return; }
   issueWrite(t);
 }
 function recordVisit() {
@@ -1254,7 +1266,7 @@ async function runCrystal() {
   const t = now();
   beginSequence(t);
   const q = s_seq;
-  q.c = token.parse(s_cur, cfg.eventYear, cfg.baseYear);
+  q.c = token.parse(s_cur, S.visitYear(), cfg.baseYear);
   q.simulated = link.isSimUid(s_cur.uid, s_cur.uidLen);
   // [station] fresh_colour: a blank crystal is that colour (shown now, written with its first visit)
   if (q.c.kind === token.Kind.Fresh && cfg.freshColour >= 1 && cfg.freshColour <= S.colorCount()) q.c.color = cfg.freshColour;
@@ -1403,7 +1415,7 @@ function loadWords() {
   w.capMoonFullT = S.text('caption.moonfull2', w.capMoonFull); w.capMoonFullT2 = S.text('caption.moonfull2_b', w.capMoonFullT);
   w.uiHold = S.text('ui.hold', 'Hold still...'); w.uiPower = S.text('ui.power', 'POWER'); w.uiCounter = S.text('ui.counter', 'crystals awakened');
   w.uiPress = S.text('ui.press', 'Press the button!'); w.uiAsleep = S.text('ui.reader_asleep', 'READER ASLEEP'); w.uiRush = S.text('ui.rush', 'RUSH');
-  w.uiTouch = S.text('ui.touch', 'Touch me for a blessing!'); w.uiNoCard = S.text('ui.no_card', 'NO TF CARD'); w.uiOrPress = S.text('ui.or_press', 'OR PRESS');
+  w.uiTouch = S.text('ui.touch', 'Touch me for a blessing!'); w.uiNoCard = S.text('ui.no_card', 'NO TF CARD'); w.uiNoConfig = S.text('ui.no_config', 'SETTINGS NOT LOADED'); w.uiOrPress = S.text('ui.or_press', 'OR PRESS');
   w.uiTonight = S.text('ui.tonight', 'TONIGHT'); w.uiPlace = S.text('ui.place', 'Crystal on the stone');
   w.glowIdle = S.color('glow.idle_color', 0xCFFFF2);
   s_idleRgb = steadyRgb(1);

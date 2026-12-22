@@ -6,6 +6,7 @@
 // as overrides on top of config.ini; the counters go to localStorage AND the station server's
 // /api/state (so a cleared browser, or a second iPad, keeps tonight's numbers).
 import { parseIni, parseBool, parseColor } from './ini.js';
+import { MAX_YEARS } from './token.js';
 
 // ---------------------------------------------------------------- settings (settings.h defaults)
 export const RUSH = { AUTO: 0, ON: 1, OFF: 2 };
@@ -69,6 +70,25 @@ function applyKV(key, value) {
   return true;
 }
 
+// The Halloween we are in has to come from config.ini or the host menu. The built-in default is a past
+// season's: written on the crystals it would spoil that year's visits. Until it is known the show runs,
+// but no crystal is written, no visit is saved (loadCounters / saveCounters) and the meter stands still. The counters
+// still run while the page is open: the prize pacing goes by them.
+const YEAR_KEY = 'station.event_year';
+let s_yearKnown = false, s_yearDoubt = '';
+function checkYear() {
+  s_yearDoubt = '';
+  const said = [parseIni(s_iniText).get(YEAR_KEY), s_overrides[YEAR_KEY]].some(v => parseInt(v, 10) === cfg.eventYear);
+  s_yearKnown = said && cfg.eventYear >= cfg.baseYear && cfg.eventYear < cfg.baseYear + MAX_YEARS;
+}
+export function yearKnown() { return s_yearKnown; }
+// The host menu's year when it cannot be trusted ('' = no doubt): config.ini does not say the same, and the server
+// did not say whether the season was reset since it was set (loadCounters). The year is unknown until a reload.
+export function yearDoubt() { return s_yearDoubt; }
+// The year for reading and writing crystals; unknown = one with no slot on them (nothing played yet, nothing written).
+export function visitYear() { return s_yearKnown ? cfg.eventYear : cfg.baseYear + MAX_YEARS; }
+export function configLoaded() { return parseIni(s_iniText).size > 0; }
+
 // Defaults + config.ini text (may be '') + the host menu's saved overrides.
 let s_iniText = '';
 export function loadConfig(iniText) {
@@ -76,11 +96,15 @@ export function loadConfig(iniText) {
   for (const [k, v] of parseIni(iniText)) applyKV(k, v);
   try { s_overrides = JSON.parse(localStorage.getItem(OVERRIDES_KEY) || '{}') || {}; } catch { s_overrides = {}; }
   for (const k of Object.keys(s_overrides)) applyKV(k, s_overrides[k]);
+  checkYear();
 }
 
-// The host menu changes a setting: applied now and remembered (config.ini stays untouched).
+// The host menu changes a setting: applied now (the event year: after a reload) and remembered (config.ini stays untouched).
 export function setConfig(key, value) {
-  if (!applyKV(key, value)) return false;
+  if (key === YEAR_KEY) {         // the crystals, the counters and the logs must change year together: at the next reload
+    const y = Number(value);
+    if (!Number.isInteger(y) || y < cfg.baseYear || y >= cfg.baseYear + MAX_YEARS) return false;
+  } else if (!applyKV(key, value)) return false;
   s_overrides[key] = String(value);
   try { localStorage.setItem(OVERRIDES_KEY, JSON.stringify(s_overrides)); } catch {}
   return true;
@@ -198,7 +222,7 @@ export const counters = {
   tier: [0, 0, 0, 0], rareGiven: 0, legendGiven: 0, writeFails: 0, moonPoints: 0, moonFull: false,
   webPoints: 0,   // meter points from the website's games (web_beacon), kept apart from moonPoints (the site reads those x10)
 };
-const STATE_KEY = 'station.state';
+const STATE_KEY = 'station.state', RESET_KEY = 'station.resetSeen';   // the last reset whose overrides were dropped
 let s_cntYear = 0;
 let s_resetId = '';     // the server state's resetId: a wipe on the server (new id) beats this browser's copy
 let s_saveTimer = 0;
@@ -230,19 +254,27 @@ function stateObj() {
   };
 }
 // Loads the counters: the server's copy if it answers, else the browser's. The one with more
-// all-time crystals wins when both exist (the server is the shared truth, the browser the backup).
-export async function loadCounters(year) {
-  s_cntYear = year;
+// all-time crystals wins when both exist (the server is the shared truth, the browser the backup); with
+// the same number the one saved later (blessings and replays counted while the server was away).
+export async function loadCounters() {
+  let year = s_cntYear = s_yearKnown ? cfg.eventYear : 0;
   let local = null, remote = null;
   try { local = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); } catch {}
   try {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (r.ok) { remote = await r.json(); s_lastServerOk = true; }
   } catch { s_lastServerOk = false; }
-  // The server was wiped (state.json carries a resetId this browser hasn't seen): take the server's
-  // copy, and drop the host menu's Odds + event year overrides so config.ini's count again.
+  const menuYear = s_overrides[YEAR_KEY];
+  if (!remote && s_yearKnown && menuYear !== undefined && parseInt(parseIni(s_iniText).get(YEAR_KEY), 10) !== cfg.eventYear) {
+    s_yearKnown = false; s_yearDoubt = menuYear;     // maybe last season's
+    year = s_cntYear = 0;
+  }
+  // The server was wiped (state.json carries a resetId this browser's numbers don't have): take the server's
+  // copy, and - once per reset - drop the host menu's Odds + event year overrides so config.ini's count again.
   const wiped = !!(remote && remote.resetId && (!local || local.resetId !== remote.resetId));
-  if (wiped) {
+  let seen = null;
+  try { seen = localStorage.getItem(RESET_KEY); } catch {}
+  if (wiped && seen !== remote.resetId) {
     const reset = k => k.startsWith('odds.') || k === 'station.event_year';
     const dropped = Object.keys(s_overrides).filter(reset);
     if (dropped.length) {
@@ -250,15 +282,19 @@ export async function loadCounters(year) {
       try { localStorage.setItem(OVERRIDES_KEY, JSON.stringify(s_overrides)); } catch {}
       for (const [k, v] of parseIni(s_iniText)) if (reset(k)) applyKV(k, v);
       console.log(`settings: server state was reset - dropped overrides ${dropped.join(', ')}`);
-      year = s_cntYear = cfg.eventYear;
+      checkYear();
+      year = s_cntYear = s_yearKnown ? cfg.eventYear : 0;
     }
+    try { localStorage.setItem(RESET_KEY, remote.resetId); } catch {}
   }
-  const pick = (remote && remote.station) ? ((!wiped && local && local.station && (local.station.crystals | 0) > (remote.station.crystals | 0)) ? local : remote) : local;
+  const ahead = () => (local.station.crystals | 0) - (remote.station.crystals | 0) || (Date.parse(local.savedAt) || 0) - (Date.parse(remote.savedAt) || 0);
+  const pick = (remote && remote.station) ? ((!wiped && local && local.station && ahead() > 0) ? local : remote) : local;
   s_resetId = (pick && pick.resetId) || (remote && remote.resetId) || '';
   applyState(pick, year);
   return { local: !!local, remote: !!(remote && remote.station) };
 }
 export function saveCounters() {
+  if (!s_yearKnown) return;       // tonight's real numbers stay as they are
   const st = stateObj();
   try { localStorage.setItem(STATE_KEY, JSON.stringify(st)); } catch {}
   clearTimeout(s_saveTimer);

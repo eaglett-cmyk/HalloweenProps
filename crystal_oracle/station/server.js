@@ -19,6 +19,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { pipeline } = require('stream');
 
 const ROOT = __dirname;
 // The card it serves: STATION_ASSETS, else the iPad build (tools/build_assets.py --ipad -> sd_card_ipad:
@@ -63,6 +64,7 @@ function serveFile(req, res, root, rel, cache) {
     const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
     const headers = { 'Content-Type': type, 'ETag': etag, 'Accept-Ranges': 'bytes', 'Cache-Control': cache };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return; }
+    if (!st.size) { res.writeHead(200, { ...headers, 'Content-Length': 0 }); res.end(); return; }
     let start = 0, end = st.size - 1, code = 200;
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (m && (m[1] || m[2])) {
@@ -75,7 +77,9 @@ function serveFile(req, res, root, rel, cache) {
     headers['Content-Length'] = end - start + 1;
     res.writeHead(code, headers);
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(file, { start, end }).pipe(res);
+    pipeline(fs.createReadStream(file, { start, end }), res, e => {   // a disk error or a gone browser ends this answer, never the server
+      if (e && e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn(`${rel}: ${e.message}`);
+    });
   });
 }
 
@@ -145,7 +149,8 @@ async function handler(req, res) {
   if (p === '/api/state') {
     const file = path.join(STATE_DIR, 'state.json');
     if (req.method === 'GET') {
-      fs.readFile(file, 'utf8', (err, txt) => send(res, 200, err ? '{}' : txt, 'application/json; charset=utf-8'));
+      // no file yet = an empty state; one that can't be read must not look like it (the page would miss a season reset)
+      fs.readFile(file, 'utf8', (err, txt) => send(res, err && err.code !== 'ENOENT' ? 500 : 200, err ? '{}' : txt, 'application/json; charset=utf-8'));
       return;
     }
     if (req.method === 'PUT' || req.method === 'POST') {
@@ -197,9 +202,13 @@ async function handler(req, res) {
     if (syncEnabled && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
       send(res, 415, 'expected JSON'); return;
     }
+    let body;
     try {
-      const { file, line } = JSON.parse(await readBody(req));
-      if (!/^[a-z0-9_]+\.(csv|log)$/i.test(file || '') || typeof line !== 'string') throw new Error('bad request');
+      body = JSON.parse(await readBody(req));
+      if (!/^[a-z0-9_]+\.(csv|log)$/i.test(body.file || '') || typeof body.line !== 'string') throw new Error('bad request');
+    } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); return; }
+    try {
+      const { file, line } = body;
       // a finished Halloween is archived in logs/_halloween_<year>/: never log to that year again
       const yr = /^visits_(\d{4})\.csv$/i.exec(file);
       if (yr && fs.existsSync(path.join(LOG_DIR, `_halloween_${yr[1]}`))) {
@@ -209,7 +218,7 @@ async function handler(req, res) {
       fs.mkdirSync(LOG_DIR, { recursive: true });
       fs.appendFileSync(path.join(LOG_DIR, file), line.replace(/\r?\n?$/, '\n'));
       send(res, 200, '{"ok":true}', 'application/json; charset=utf-8');
-    } catch (e) { send(res, 400, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
+    } catch (e) { send(res, 500, JSON.stringify({ error: String(e.message || e) }), 'application/json; charset=utf-8'); }
     return;
   }
 

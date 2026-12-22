@@ -1,8 +1,9 @@
 // link.js - where crystals come from: the plinth over a WebSocket (firmware plinth_wifi.h), the
 // same binary packets as the ESP-NOW link (crystal_link.h, LINK-PROTOCOL.md), plus simulated
 // crystals for the host menu. A port of the screen's reader.cpp plinth backend:
-//   * connects to ws://<addr>/ and reconnects by itself; sends HELLO_ACK on connect and a PING
-//     every second (the plinth goes standalone after 3 s without one);
+//   * connects to ws://<addr>/ and reconnects by itself, also when the socket just goes silent (a plinth
+//     that lost power never closes it); sends HELLO_ACK on connect and a PING every second (the plinth
+//     goes standalone after 3 s without one);
 //   * online() = a packet heard in the last 3 s; LinkUp / LinkDown events on each change;
 //   * write(): resent every 250 ms until the WRITE_RESULT with that reqId, WS_NO_TAG after 2 s;
 //   * a lost REMOVED is repaired from HELLO.tagPresent (two heartbeats saying "no tag");
@@ -22,12 +23,14 @@ export const LED = { OFF: 0, IDLE: 1, FLARE: 2, CHARGING: 3, REVEAL: 4, SLEEPY: 
 export const WS = { OK: 0, NO_TAG: 1, WRONG_TAG: 2, WRITE_FAIL: 3, VERIFY_FAIL: 4, BAD_REQUEST: 5 };
 export const statusName = s => ['ok', 'no_tag', 'wrong_tag', 'write_fail', 'verify_fail', 'bad_request'][s] || 'error';
 
+// an open socket silent this long is dead (HELLO comes every second); a new one gets longer, a .local name can take 5 s to resolve
+const SILENT_MS = 6000, CONNECT_MS = 10000;
 const ONLINE_MS = 3000, PING_MS = 1000, WRITE_RESEND_MS = 250, WRITE_GIVEUP_MS = 2000, SCREEN_FW = 130;
 const SIM_UID0 = 0xF5;
 
 let s_group = 1;
 let s_addr = '', s_token = '';
-let s_sock = null, s_wantOpen = false, s_reconnectTimer = 0, s_backoffMs = 1000;
+let s_sock = null, s_sockSeenMs = 0, s_wantOpen = false, s_reconnectTimer = 0, s_backoffMs = 1000;
 let s_seq = 0, s_reqId = 1;
 let s_lastHeardMs = 0, s_wasOnline = false, s_pktIn = 0, s_pktOut = 0;
 let s_tagPresent = false, s_curUid = null, s_curLen = 0;
@@ -124,15 +127,16 @@ function openSocket() {
     sock = new WebSocket(target.href);
   } catch { s_lastErr = 'invalid plinth address'; s_state = 'closed'; scheduleReconnect(); return; }
   sock.binaryType = 'arraybuffer';
-  s_sock = sock;
+  s_sock = sock; s_sockSeenMs = now();
   sock.onopen = () => {
     if (sock !== s_sock) return;
+    s_sockSeenMs = now();
     s_state = 'open'; s_backoffMs = 1000; s_lastErr = '';
     send(pktHelloAck(LT.HELLO_ACK));
     s_sentAck = true;
     console.log(`[link] connected to ${url}`);
   };
-  sock.onmessage = ev => { if (sock === s_sock && ev.data instanceof ArrayBuffer) onPacket(new Uint8Array(ev.data)); };
+  sock.onmessage = ev => { if (sock !== s_sock) return; s_sockSeenMs = now(); if (ev.data instanceof ArrayBuffer) onPacket(new Uint8Array(ev.data)); };
   sock.onerror = () => { if (sock === s_sock) s_lastErr = 'socket error'; };
   sock.onclose = () => {
     if (sock !== s_sock) return;
@@ -215,7 +219,11 @@ function postRemoved(uid, len, why) {
 }
 
 // ---------------------------------------------------------------- housekeeping (called every frame)
-let s_lastPingMs = 0;
+let s_lastPingMs = 0, s_pingTimer = 0;
+function heartbeat() {
+  const t = now();
+  if (s_sock && s_sock.readyState === 1 && t - s_lastPingMs >= PING_MS) { s_lastPingMs = t; send(pktHelloAck(LT.PING)); }
+}
 function service() {
   const t = now();
   const online = s_lastHeardMs > 0 && t - s_lastHeardMs < ONLINE_MS;
@@ -224,7 +232,14 @@ function service() {
     post({ type: online ? 'LinkUp' : 'LinkDown' });
     if (online && s_lastLed) send(pktLed(...s_lastLed));
   }
-  if (s_sock && s_sock.readyState === 1 && t - s_lastPingMs >= PING_MS) { s_lastPingMs = t; send(pktHelloAck(LT.PING)); }
+  if (s_sock && t - s_sockSeenMs >= (s_state === 'open' ? SILENT_MS : CONNECT_MS)) {
+    console.log(`[link] nothing from the plinth (${s_state}) - trying a new connection`);
+    const dead = s_sock;
+    s_sock = null; s_state = 'closed'; s_lastErr = 'no answer';
+    try { dead.close(); } catch {}
+    scheduleReconnect();
+  }
+  heartbeat();
   for (const [reqId, w] of s_writes) {
     if (t - w.firstMs >= WRITE_GIVEUP_MS) { s_writes.delete(reqId); post({ type: 'WriteDone', reqId, status: WS.NO_TAG, failedPage: 0 }); }
     else if (t - w.lastMs >= WRITE_RESEND_MS) { w.lastMs = t; send(w.buf); }
@@ -238,9 +253,11 @@ export const link = {
     s_wantOpen = !!wsUrl(s_addr);
     s_backoffMs = 1000;
     clearTimeout(s_reconnectTimer);
+    clearInterval(s_pingTimer);
+    s_pingTimer = setInterval(heartbeat, PING_MS / 2);   // also while the show is loading something and nobody polls
     openSocket();
   },
-  disconnect() { s_wantOpen = false; clearTimeout(s_reconnectTimer); try { s_sock && s_sock.close(); } catch {} s_sock = null; s_state = 'idle'; },
+  disconnect() { s_wantOpen = false; clearTimeout(s_reconnectTimer); clearInterval(s_pingTimer); try { s_sock && s_sock.close(); } catch {} s_sock = null; s_state = 'idle'; },
   address() { return s_addr; },
   url() { return wsUrl(s_addr); },
   state() { return s_state; },
@@ -248,7 +265,8 @@ export const link = {
   plinth() { return s_plinth; },
   poll() { service(); return s_events.length ? s_events.shift() : null; },
   online() { return s_lastHeardMs > 0 && now() - s_lastHeardMs < ONLINE_MS; },
-  tagPresent() { return s_tagPresent || s_simPresent; },
+  // A silent plinth says nothing about its crystal: taps must still bless while it is offline (reader.cpp tagPresent).
+  tagPresent() { return (this.online() && s_tagPresent) || s_simPresent; },
   lastHeardMs() { return s_lastHeardMs; },
   packetsIn() { return s_pktIn; },
   packetsOut() { return s_pktOut; },
@@ -307,6 +325,12 @@ export const link = {
   },
   simulateLifted(postRemoved = false) {
     if (postRemoved && s_sim) { const img = newImage(); img.uid.set(s_sim.uid); img.uidLen = s_sim.uidLen; post({ type: 'Removed', tag: img, why: 'sim' }); }
+    s_simPresent = false;
+  },
+  // Puts the host menu's practice crystal away: off the "reader", and its placement forgotten if nobody has read it yet.
+  dropSimulated() {
+    const i = s_events.findIndex(ev => ev.type === 'Placed' && ev.tag === s_sim);
+    if (i >= 0) s_events.splice(i, 1);
     s_simPresent = false;
   },
   simImage() { return s_simPresent ? s_sim : null; },

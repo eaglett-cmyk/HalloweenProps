@@ -392,8 +392,12 @@ static void service(uint32_t now) {
   const bool connected = WiFi.status() == WL_CONNECTED;
   if (connected != s_wasConnected) {
     s_wasConnected = connected;
-    if (connected) onConnected();
-    else logLine("wifi: connection lost - reconnecting");
+    if (connected) {
+      onConnected();
+    } else {
+      logLine("wifi: connection lost - reconnecting");
+      s_lastBeginMs = now;                           // auto-reconnect gets WIFI_RETRY_MS on this same network first
+    }
   }
   if (!connected) {
     if (now - s_lastBeginMs >= WIFI_RETRY_MS) {      // autoReconnect usually does it; this is the belt

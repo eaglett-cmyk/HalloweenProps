@@ -197,3 +197,51 @@ test('Beacon enforces the station counter limit', async () => {
   assert.equal((await post(65535)).code, 200);
   assert.equal(JSON.parse((await request(handler, 'GET', '/api/beacon')).text).travelers, 65535);
 });
+
+test('an empty asset or a disk error ends that answer, not the server', async t => {
+  const http = require('node:http'), fs = require('node:fs'), os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-assets-'));
+  fs.writeFileSync(path.join(dir, 'empty.wav'), '');
+  fs.writeFileSync(path.join(dir, 'bad.wav'), 'x'.repeat(100));
+  fs.writeFileSync(path.join(dir, 'good.wav'), 'sound');
+  const was = process.env.STATION_ASSETS;
+  process.env.STATION_ASSETS = dir;
+  const file = require.resolve('../station/server.js');
+  delete require.cache[file];
+  const server = http.createServer(require(file).handler).listen(0, '127.0.0.1');
+  t.after(() => {
+    server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); delete require.cache[file];
+    if (was === undefined) delete process.env.STATION_ASSETS; else process.env.STATION_ASSETS = was;
+  });
+  await new Promise(r => server.once('listening', r));
+  const get = (name, headers = {}) => fetch(`http://127.0.0.1:${server.address().port}/oracle/${name}`, { headers });
+  for (const headers of [{}, { Range: 'bytes=0-1' }]) {
+    const r = await get('empty.wav', headers);
+    assert.equal(r.status, 200);
+    assert.equal((await r.arrayBuffer()).byteLength, 0);
+  }
+  const real = fs.createReadStream;
+  t.mock.method(fs, 'createReadStream', (name, opt) => (/bad/.test(name)
+    ? new Readable({ read() { this.destroy(new Error('disk gone')); } }) : real(name, opt)));
+  await assert.rejects(get('bad.wav').then(r => r.arrayBuffer()));
+  const r = await get('good.wav', { Range: 'bytes=1-2' });          // still serving
+  assert.equal(r.status, 206);
+  assert.equal(await r.text(), 'ou');
+});
+
+test('the log endpoint says whose fault it is: 400 a bad line, 409 an archived year, 500 the disk', async () => {
+  const post = (mocks, body) => request(load('../station/server.js', {}, mocks).handler, 'POST', '/api/log', body);
+  const line = JSON.stringify({ file: 'visits_2026.csv', line: 'x' });
+  for (const body of ['not json', 'null', '{}', JSON.stringify({ file: '../x.log', line: 'x' })]) assert.equal((await post({}, body)).code, 400);
+  const disk = { path, existsSync: () => false, mkdirSync() {}, appendFileSync() { throw new Error('ENOSPC'); } };
+  assert.equal((await post({ fs: disk }, line)).code, 500);
+  assert.equal((await post({ fs: { ...disk, existsSync: p => /_halloween_2026$/.test(p) } }, line)).code, 409);
+});
+
+test('a state file that cannot be read is an error, only a missing one is an empty state', async () => {
+  const get = code => request(load('../station/server.js', {}, { fs: { existsSync: () => false, readFile: (f, enc, done) => done(Object.assign(new Error(code), { code })) } }).handler, 'GET', '/api/state');
+  assert.equal((await get('EBUSY')).code, 500);
+  const missing = await get('ENOENT');
+  assert.equal(missing.code, 200);
+  assert.equal(String(missing.text), '{}');
+});

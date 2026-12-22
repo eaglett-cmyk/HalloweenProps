@@ -24,7 +24,7 @@ const rgbCss = c => `#${(c & 0xFFFFFF).toString(16).padStart(6, '0')}`;
 
 let s_root = null, s_resolve = null, s_page = 'tonight', s_timer = 0, s_opts = {};
 let s_img = null, s_crystal = null, s_stale = false, s_readTest = { good: 0, placed: 0, lastMs: 0 }, s_sim = false;
-let s_write = null;       // { chunks, i, reqId, sentMs, resolve, label }
+let s_write = null;       // { img, chunks, i, reqId, sentMs, resolve, label }: every part goes to img's crystal
 let s_armed = {};         // two-tap confirmations
 let s_msg = '';
 let s_simQueue = [];      // simulated crystals to place once the menu closes
@@ -67,18 +67,18 @@ function badImage() { const img = blankImage(); img.readOk = false; return img; 
 export const sim = { blankImage, oursImage, foreignImage, badImage };
 
 // ---------------------------------------------------------------- crystal writes (prep)
-function sendWrites(writes, label) {
+function sendWrites(img, writes, label) {
   return new Promise(resolve => {
     const chunks = [];
     for (let i = 0; i < writes.length; i += token.LINK_MAX_WRITES) chunks.push(writes.slice(i, i + token.LINK_MAX_WRITES));
-    s_write = { chunks, i: 0, reqId: 0, sentMs: 0, resolve, label, writes };
+    s_write = { img, chunks, i: 0, reqId: 0, sentMs: 0, resolve, label, writes };
     sendNextChunk();
   });
 }
 function sendNextChunk() {
   const w = s_write;
-  if (!w || !s_img) return;
-  w.reqId = link.write(s_img.uid, s_img.uidLen, w.chunks[w.i]);
+  if (!w) return;
+  w.reqId = link.write(w.img.uid, w.img.uidLen, w.chunks[w.i]);
   w.sentMs = performance.now();
   s_msg = `${w.label}... (${w.i + 1}/${w.chunks.length})`;
   render();
@@ -86,19 +86,21 @@ function sendNextChunk() {
 function onWriteDone(ev) {
   const w = s_write;
   if (!w || ev.reqId !== w.reqId) return;
+  const onReader = s_img && token.sameUid(s_img.uid, s_img.uidLen, w.img.uid, w.img.uidLen);   // else lifted or swapped meanwhile
   if (ev.status !== WS.OK) {
-    s_write = null; s_stale = true;
+    s_write = null; if (onReader) s_stale = true;
     s_msg = `${w.label} failed: ${statusName(ev.status)}${ev.failedPage ? ` (page ${ev.failedPage})` : ''} - lift it and place it again`;
     vlog.event(`crystals: ${s_msg}`);
     w.resolve(false); render(); return;
   }
-  for (const pw of w.chunks[w.i]) { if (pw.page === 3 && token.page(s_img, 3)[0] === 0xE1) continue; token.page(s_img, pw.page).set(pw.data); }
+  for (const img of onReader && s_img !== w.img ? [w.img, s_img] : [w.img])
+    for (const pw of w.chunks[w.i]) { if (pw.page === 3 && token.page(img, 3)[0] === 0xE1) continue; token.page(img, pw.page).set(pw.data); }
   w.i++;
   if (w.i < w.chunks.length) { sendNextChunk(); return; }
   s_write = null;
-  s_crystal = token.parse(s_img, cfg.eventYear, cfg.baseYear);
+  if (onReader) s_crystal = token.parse(s_img, S.visitYear(), cfg.baseYear);
   s_msg = `${w.label}: saved`;
-  vlog.event(`crystals: ${w.label} on ${hex(s_img.uid, s_img.uidLen)} - ${w.writes.length} page(s) saved`);
+  vlog.event(`crystals: ${w.label} on ${hex(w.img.uid, w.img.uidLen)} - ${w.writes.length} page(s) saved`);
   w.resolve(true); render();
 }
 function prepReady() {
@@ -109,9 +111,9 @@ function prepReady() {
 }
 async function doPrep(label, build) {
   if (!prepReady()) { render(); return; }
-  const { writes, why } = build();
+  const img = s_img, { writes, why } = build();
   if (!writes.length) { s_msg = `${label}: ${why || 'nothing to write'}`; render(); return; }
-  await sendWrites(writes, label);
+  await sendWrites(img, writes, label);
 }
 
 // ---------------------------------------------------------------- batch provisioning
@@ -119,11 +121,11 @@ async function batchHandle(img) {
   if (s_write || link.isSimUid(img.uid, img.uidLen)) return;
   const id = hex(img.uid, img.uidLen);
   if (!img.readOk) { s_batch.last = `${id}: read failed - lift it and set it down again`; audio.chime(6, 50); render(); return; }
-  const c = token.parse(img, cfg.eventYear, cfg.baseYear);
+  const c = token.parse(img, S.visitYear(), cfg.baseYear);
   let build, label;
   if (c.kind === token.Kind.Fresh) { label = 'Provision'; build = () => token.buildProvisionWrites(img, s_batch.colour, cfg.ndefUrl); }
   else if (c.kind === token.Kind.Ours && c.color !== s_batch.colour && s_batch.recolour) { label = 'Recolour'; build = () => token.buildColorWrite(img, s_batch.colour, cfg.ndefUrl); }
-  else if (c.kind === token.Kind.Ours && s_batch.clearYear && (c.playedThisYear || c.visits > c.history.length)) { label = 'Clear'; build = () => token.buildClearYearWrites(img, cfg.eventYear, cfg.baseYear); }
+  else if (c.kind === token.Kind.Ours && s_batch.clearYear && (c.playedThisYear || c.visits > c.history.length)) { label = 'Clear'; build = () => token.buildClearYearWrites(img, S.visitYear(), cfg.baseYear); }
   else if (c.kind === token.Kind.Ours && !c.hasOurLink) { label = 'Relink'; build = () => token.buildProvisionWrites(img, c.color, cfg.ndefUrl); }
   else {
     s_batch.skipped++;
@@ -133,10 +135,19 @@ async function batchHandle(img) {
   const { writes, why } = build();
   if (!writes.length) { s_batch.skipped++; s_batch.last = `${id}: ${why}`; audio.chime(5, 40); render(); return; }
   s_batch.last = `${id}: ${label.toLowerCase()}ing...`; render();
-  const ok = await sendWrites(writes, label);
+  const ok = await sendWrites(img, writes, label);
   if (ok) { s_batch.done++; s_batch.last = label === 'Clear' ? `${id}: this year's visit cleared - next crystal` : label === 'Relink' ? `${id}: link updated to its own page - next crystal` : `${id}: ${label.toLowerCase()}ed as ${S.text(`color.${s_batch.colour}`, s_batch.colour)} - next crystal`; audio.chime(1, 60); }
   else { s_batch.failed++; s_batch.last = `${id}: ${label} FAILED (${s_msg}) - set it down again`; audio.chime(6, 60); }
   render();
+}
+
+// Batch mode ends with the Crystals tab: it must never be waiting, unseen, for the next crystal. The
+// practice crystal ("Sim blank") goes too, or the show would think a crystal is on the reader for good.
+function leaveCrystals() {
+  s_batch.on = s_batch.clearYear = false;
+  if (!link.simImage()) return;
+  link.dropSimulated();
+  if (s_sim) { s_img = null; s_crystal = null; s_stale = false; s_sim = false; }
 }
 
 // ---------------------------------------------------------------- event pump (while the menu is open)
@@ -144,10 +155,12 @@ function pump() {
   for (let i = 0; i < 16; i++) {
     const ev = link.poll();
     if (!ev) break;
+    // "Tap again to confirm" was about the crystal that was there when it was asked, never the next one
+    if (s_armed.format && (ev.type === 'Placed' || ev.type === 'Removed')) { s_armed = {}; render(); }
     switch (ev.type) {
       case 'Placed':
         s_img = ev.tag; s_stale = false; s_sim = link.isSimUid(ev.tag.uid, ev.tag.uidLen);
-        s_crystal = token.parse(ev.tag, cfg.eventYear, cfg.baseYear);
+        s_crystal = token.parse(ev.tag, S.visitYear(), cfg.baseYear);
         s_readTest.placed++; if (ev.tag.readOk) s_readTest.good++; s_readTest.lastMs = ev.tag.readMs;
         s_msg = '';
         if (s_page === 'crystals') render();
@@ -167,7 +180,7 @@ function pump() {
 // ---------------------------------------------------------------- rendering
 function tabs() {
   const names = [['tonight', 'Tonight'], ['crystals', 'Crystals'], ['reader', 'Reader'], ['sound', 'Sound & mode'], ['sim', 'Simulate'], ['log', 'Log']];
-  return el('nav', { class: 'tabs' }, ...names.map(([id, label]) => el('button', { class: id === s_page ? 'tab on' : 'tab', onclick: () => { s_page = id; s_armed = {}; render(); } }, label)),
+  return el('nav', { class: 'tabs' }, ...names.map(([id, label]) => el('button', { class: id === s_page ? 'tab on' : 'tab', onclick: () => { if (s_page === 'crystals' && id !== s_page) leaveCrystals(); s_page = id; s_armed = {}; render(); } }, label)),
     el('button', { class: 'tab close', onclick: close }, 'Close'));
 }
 function kv(rows) { return el('table', { class: 'kv' }, ...rows.map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, String(v))))); }
@@ -182,14 +195,17 @@ function armedButton(key, label, danger, action) {
 function pageTonight() {
   const name = s_opts.meterName || 'Meter';
   return el('div', { class: 'page' },
-    el('h2', {}, `Tonight ${cfg.eventYear}`),
+    el('h2', {}, S.yearKnown() ? `Tonight ${cfg.eventYear}` : 'Tonight (year not known)'),
+    S.yearKnown() ? null : el('p', { class: 'msg' }, (S.yearDoubt() ? `The event year set in this menu (${S.yearDoubt()}) is not confirmed by config.ini, and the station server did not answer when the page loaded`
+      : 'config.ini did not load, or its event_year is wrong') + ': no crystal is written and no visit is saved. ',
+      el('button', { class: 'btn danger', onclick: () => location.reload() }, 'Reload the page')),
     kv([['Crystal visits that rolled', counters.visits], ['Awakened (first visits)', counters.awakened], ['Returning', counters.returning],
         ['Already played (replays)', counters.replays], ['Blessings (no crystal)', counters.noCrystal], ['Unreadable (sleepy)', counters.sleepy], ['Foreign tags', counters.foreign],
         ['Tricks / treats / rare / legendary', `${counters.tier[0]} / ${counters.tier[1]} / ${counters.tier[2]} / ${counters.tier[3]}`],
         ['Rare / legendary given', `${counters.rareGiven} / ${counters.legendGiven}`], ['Write failures', counters.writeFails],
         [`${name} points`, `${counters.moonPoints}${cfg.webBeacon ? ` + ${counters.webPoints} from the website` : ''} / ${cfg.moonGoal}${counters.moonFull ? ' (finale played)' : ''}`],
         ['All-time crystals / awakened here', `${counters.stationCrystals} / ${counters.stationAwakened}`],
-        ['Counters saved on the server', S.stateServerOk() === null ? 'unknown' : S.stateServerOk() ? 'yes' : 'NO (browser only)']]),
+        ['Counters saved on the server', !S.yearKnown() ? 'NO (year not known)' : S.stateServerOk() === null ? 'unknown' : S.stateServerOk() ? 'yes' : 'NO (browser only)']]),
     el('div', { class: 'row' },
       armedButton('reset', 'Reset tonight', true, () => { S.resetTonight(); vlog.event('tonight reset from the host menu'); }),
       el('button', { class: 'btn', onclick: () => { counters.moonPoints = Math.max(counters.moonPoints, cfg.moonGoal); S.saveCounters(); vlog.event(`${name} filled from the host menu`); render(); } }, `Fill the ${name}`),
@@ -214,7 +230,7 @@ function pageCrystals() {
     el('div', { class: 'row' }, el('span', { class: 'label' }, 'Colour:'), ...colourBtns),
     el('div', { class: 'row' },
       el('button', { class: 'btn accent', onclick: () => doPrep('Provision', () => token.buildProvisionWrites(s_img, s_crystal && s_crystal.color || 0, cfg.ndefUrl)) }, 'Provision'),
-      el('button', { class: 'btn', onclick: () => doPrep('Clear tonight', () => token.buildClearYearWrites(s_img, cfg.eventYear, cfg.baseYear)) }, 'Clear tonight'),
+      el('button', { class: 'btn', onclick: () => doPrep('Clear tonight', () => token.buildClearYearWrites(s_img, S.visitYear(), cfg.baseYear)) }, 'Clear tonight'),
       armedButton('format', 'Format', true, () => doPrep('Format', () => token.buildFormatWrites(s_img))),
       el('button', { class: 'btn', onclick: () => { if (link.simImage()) link.simulateLifted(true); else link.simulatePlaced(blankImage()); } }, link.simImage() ? 'Lift sim' : 'Sim blank')),
     el('div', { class: 'batch' + (s_batch.on ? ' on' : '') },
@@ -243,7 +259,7 @@ function renderCrystalsLive() {
       rows.push(['Visits / charge', `${c.visits} / ${c.charge}`]);
       rows.push(['Colour', c.color ? `${c.color} ${S.text(`color.${c.color}`, '')}${token.benchColor(c) ? '' : ' (not defined in the words)'}` : 'none']);
       rows.push(['Years on it', c.history.map(h => `${h.year}: ${h.number} t${h.tier}`).join(', ') || 'none']);
-      rows.push([`This year (${cfg.eventYear})`, c.playedThisYear ? `played: ${c.thisYear.number} ${S.text(`tier.${c.thisYear.tier}`, '')}` : 'not yet']);
+      rows.push([`This year (${S.yearKnown() ? cfg.eventYear : 'not known'})`, c.playedThisYear ? `played: ${c.thisYear.number} ${S.text(`tier.${c.thisYear.tier}`, '')}` : 'not yet']);
     }
     if (c) rows.push(['Link / CC', `${c.hasOurLink ? 'its own' : (c.kind === token.Kind.Foreign ? 'not ours' : c.kind === token.Kind.Ours ? 'old - Provision updates it' : 'none')} / ${c.hasCC ? 'yes' : 'no'}`]);
   }
@@ -329,7 +345,11 @@ function pageSound() {
       el('span', { class: 'label' }, 'Awaken blank tags:'), sel('station.allow_fresh', cfg.allowFresh ? 'yes' : 'no', [['yes', 'yes'], ['no', 'no']]),
       el('span', { class: 'label' }, 'Blank tags colour:'), sel('station.fresh_colour', cfg.freshColour, [[0, 'by serial'], ...Array.from({ length: S.colorCount() }, (_, k) => [k + 1, S.text(`color.${k + 1}`, `Colour ${k + 1}`)])]),
       el('span', { class: 'label' }, 'Show counter:'), sel('station.show_counter', cfg.showCounter ? 'yes' : 'no', [['yes', 'yes'], ['no', 'no']])),
-    el('div', { class: 'row' }, el('span', { class: 'label' }, 'Event year:'), num('station.event_year', cfg.eventYear, 2024, 2045),
+    el('div', { class: 'row' }, el('span', { class: 'label' }, 'Event year:'),
+        el('input', { type: 'number', min: cfg.baseYear, max: cfg.baseYear + token.MAX_YEARS - 1, value: S.configOverrides()['station.event_year'] || cfg.eventYear, onchange: ev => {
+          s_msg = S.setConfig('station.event_year', ev.target.value) ? `Event year ${ev.target.value} saved - RELOAD the page to use it` : `The event year must be ${cfg.baseYear} to ${cfg.baseYear + token.MAX_YEARS - 1}`;
+          render();
+        } }),
       el('span', { class: 'label' }, 'Chapter every N loops:'), num('timing.chapter_every', cfg.chapterEvery, 0, 50),
       el('span', { class: 'label' }, `${s_opts.meterName || 'Meter'} goal:`), num('story.moon_goal', cfg.moonGoal, 1, 9999)),
     el('div', { class: 'row' }, el('span', { class: 'label' }, 'Odds % trick / rare / legendary:'),
@@ -355,7 +375,7 @@ function pageSim() {
 }
 
 function pageLog() {
-  return el('div', { class: 'page' }, el('h2', {}, `Log (${vlog.pending()} line(s) waiting for the server)`), el('pre', { id: 'log-live', class: 'log' }, vlog.recent().slice(-40).join('\n')));
+  return el('div', { class: 'page' }, el('h2', {}, `Log (${vlog.pending()} line(s) waiting for the server${vlog.refused() ? `, ${vlog.refused()} REFUSED - see "refused" below` : ''})`), el('pre', { id: 'log-live', class: 'log' }, vlog.recent().slice(-40).join('\n')));
 }
 function renderLive() {
   if (s_page === 'crystals') renderCrystalsLive();
@@ -370,7 +390,9 @@ function render() {
 }
 
 async function close() {
+  s_batch.on = false;       // no new batch write while the last one finishes
   if (s_write) { s_msg = 'finishing the crystal write first...'; render(); await new Promise(r => { const t = setInterval(() => { if (!s_write) { clearInterval(t); r(); } }, 100); }); }
+  leaveCrystals();
   clearInterval(s_timer); s_timer = 0;
   s_root.classList.remove('open');
   const q = s_simQueue; s_simQueue = [];
@@ -396,7 +418,7 @@ export const service = {
     this.mount();
     s_opts = opts; s_msg = ''; s_armed = {}; s_page = 'tonight';
     s_readTest = { good: 0, placed: 0, lastMs: 0 };
-    s_img = link.simImage(); s_crystal = s_img ? token.parse(s_img, cfg.eventYear, cfg.baseYear) : null; s_sim = !!s_img;
+    s_img = link.simImage(); s_crystal = s_img ? token.parse(s_img, S.visitYear(), cfg.baseYear) : null; s_sim = !!s_img;
     s_root.classList.add('open');
     render();
     clearInterval(s_timer);

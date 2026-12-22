@@ -12,6 +12,7 @@ let s_volume = 75;
 const s_decoded = new Map();     // path -> AudioBuffer | Promise | null (bad)
 let s_music = null;              // { path, src, gainPct }
 let s_voice = null;              // { src, endAt, path }
+let s_voiceGen = 0;              // +1 per voice() / voiceStop(): a line still loading when it changes is no longer wanted
 const s_sfx = [];                // handle -> path
 let s_levelBuf = null, s_level = 0;
 const DUCK_DB = -10;
@@ -214,8 +215,9 @@ export const audio = {
     if (s_mediaMode || !ctx) return null;
     if (s_decoded.has(path)) { const b = s_decoded.get(path); return b instanceof Promise ? b : b; }
     if (!media.exists(path)) { s_decoded.set(path, null); return null; }
-    const p = media.getBuffer(path).then(ab => ctx.decodeAudioData(ab.slice(0))).then(ab => { s_decoded.set(path, ab); return ab; })
-      .catch(e => { console.warn('audio', path, e.message); vlog.event(`audio: ${path} failed (${e.name || 'Error'}: ${e.message})`); s_decoded.set(path, null); return null; });
+    let loaded = false;
+    const p = media.getBuffer(path).then(ab => { loaded = true; return ctx.decodeAudioData(ab.slice(0)); }).then(ab => { s_decoded.set(path, ab); return ab; })
+      .catch(e => { console.warn('audio', path, e.message); vlog.event(`audio: ${path} failed (${e.name || 'Error'}: ${e.message})`); if (loaded) s_decoded.set(path, null); else s_decoded.delete(path); return null; });   // a failed download may work next time
     s_decoded.set(path, p);
     return p;
   },
@@ -253,6 +255,7 @@ export const audio = {
 
   // ---- voice line ----  resolves to the duration in ms (0 = nothing plays)
   async voice(path, gainPct = 100) {
+    const gen = ++s_voiceGen;
     if (s_mediaMode) {
       if (!media.exists(path)) return 0;
       const a = s_el.voice;
@@ -266,15 +269,16 @@ export const audio = {
         setTimeout(fin, 2500);
         a.load();
       });
+      if (gen !== s_voiceGen) return 0;                   // stopped or replaced meanwhile (the element plays the newer line)
       if (!dur) { vlog.event(`audio: voice ${path.split('/').pop()} gave no duration (readyState ${a.readyState}, network ${a.networkState})`); return 0; }
-      s_elVoice = { el: a, startMs: performance.now(), durMs: dur };
-      const p = a.play(); reportPlay('voice', a, p); if (p && p.catch) p.catch(() => { s_elVoice = null; });
+      const me = s_elVoice = { el: a, startMs: performance.now(), durMs: dur };
+      const p = a.play(); reportPlay('voice', a, p); if (p && p.catch) p.catch(() => { if (s_elVoice === me) s_elVoice = null; });
       return dur;
     }
     if (!ctx) return 0;
     const buf = await this.buffer(path);
-    if (!buf) return 0;
-    this.voiceStop();
+    if (!buf || gen !== s_voiceGen) return 0;
+    this._voiceCut();
     const src = ctx.createBufferSource(); src.buffer = buf;
     const g = ctx.createGain(); g.gain.value = gainPct / 100;
     src.connect(g).connect(voiceGain);
@@ -286,7 +290,8 @@ export const audio = {
     this._duck(true);
     return dur;
   },
-  voiceStop() { if (s_mediaMode) { if (s_el.voice) { try { s_el.voice.pause(); } catch {} } s_elVoice = null; return; } if (s_voice) { const v = s_voice; s_voice = null; try { v.src.onended = null; v.src.stop(); } catch {} this._duck(false); } },
+  voiceStop() { s_voiceGen++; this._voiceCut(); },
+  _voiceCut() { if (s_mediaMode) { if (s_el.voice) { try { s_el.voice.pause(); } catch {} } s_elVoice = null; return; } if (s_voice) { const v = s_voice; s_voice = null; try { v.src.onended = null; v.src.stop(); } catch {} this._duck(false); } },
   voiceBusy() { if (s_mediaMode) return mediaVoiceBusy(); return !!s_voice && !s_voice.done && ctx.currentTime < s_voice.endAt + 0.05; },
   voiceRemainingMs() { if (s_mediaMode) return s_elVoice ? Math.max(0, Math.round((s_elVoice.durMs - (performance.now() - s_elVoice.startMs)))) : 0; return s_voice ? Math.max(0, Math.round((s_voice.endAt - ctx.currentTime) * 1000)) : 0; },
   voiceLevel() {                       // 0..255 short-term envelope of the voice (for the narrator glow)

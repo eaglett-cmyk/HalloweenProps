@@ -661,6 +661,8 @@ void formatField(const Field &f, char *out, size_t n) {
   }
 }
 
+bool s_yearKnown = false;   // config.ini gave a usable event_year
+
 // Rules that involve more than one key (applied after every load).
 void validate() {
   const uint16_t lastYear = (uint16_t)(cfg.baseYear + token::MAX_YEARS - 1);
@@ -669,6 +671,7 @@ void validate() {
     vlog::event("settings: event_year %u outside %u..%u (base_year + 11) - using %u", cfg.eventYear,
                 cfg.baseYear, lastYear, fixed);
     cfg.eventYear = fixed;
+    s_yearKnown = false;
   }
   if (cfg.reader > READER_NONE) cfg.reader = READER_PLINTH;
   if (cfg.rush > RUSH_OFF) cfg.rush = RUSH_AUTO;
@@ -869,8 +872,12 @@ const CrystalColor &crystalAt(uint8_t id) {
 // ============================================================ settings:: ====
 namespace settings {
 
+bool yearKnown() { return s_yearKnown; }
+uint16_t visitYear() { return s_yearKnown ? cfg.eventYear : (uint16_t)(cfg.baseYear + token::MAX_YEARS); }
+
 bool load() {
   cfg = Settings();   // defaults first; config.ini only overrides what it names
+  s_yearKnown = false;
   s_colorsReady = false;   // the crystal colours are re-read from the (new) words on next use
   if (!sdReady()) {
     validate();
@@ -902,6 +909,7 @@ bool load() {
         known = true;
         if (applyField(f, e.val)) {
           used++;
+          if (f.ptr == &cfg.eventYear) s_yearKnown = true;
         } else {
           bad++;
           vlog::event("settings: %s = \"%s\" not understood - keeping the default", e.key, e.val);
@@ -919,7 +927,7 @@ bool load() {
 }
 
 bool save() {
-  if (!sdReady()) return false;
+  if (!sdReady() || !s_yearKnown) return false;   // never write the built-in year into config.ini
   TextBuf t;
   t.add("; ==========================================================================\n");
   t.add(";  Crystal Oracle - station settings  (/oracle/config.ini on the TF card)\n");
@@ -1095,7 +1103,7 @@ bool load(uint16_t eventYear) {
 }
 
 bool save() {
-  if (!sdReady()) return false;
+  if (!sdReady() || !settings::yearKnown()) return false;
   if (!s_cntYear) s_cntYear = settings::cfg.eventYear;
   if (!ensureStateDir()) {
     if (!s_saveWarned) vlog::event("counters: can't create %s", STATE_DIR);

@@ -941,6 +941,7 @@ bool moonFinalePending() {
 
 // +1 meter point (a crystal visit that rolled, or a no-crystal blessing).
 void moonAddPoint() {
+  if (!settings::yearKnown()) return;   // nothing of tonight is saved then: no finale that a reboot would play again
   Counters &k = counters::c;
   if (k.moonPoints < 0xFFFF) k.moonPoints++;
   s_moonPulseAt = millis();
@@ -1643,6 +1644,10 @@ void drawBadges(uint32_t now) {
     if (s_badge[0]) strlcat(s_badge, " | ", sizeof s_badge);
     strlcat(s_badge, s_w.uiNoCard, sizeof s_badge);
     colour = 0xEF4444;
+  } else if (!settings::yearKnown()) {
+    if (s_badge[0]) strlcat(s_badge, " | ", sizeof s_badge);
+    strlcat(s_badge, "SETTINGS NOT READ", sizeof s_badge);
+    colour = 0xEF4444;
   }
   if (s_badge[0]) fx::hostBadge(s_badge, colour);
 }
@@ -2300,12 +2305,12 @@ void decideAndWrite(uint8_t fill) {
   q.decided = true;
   q.rankAfter = clampRank(q.o.rank);
   noteGroupColour(q.c.anonId, q.colorIdx, now);
-  q.nWrites = token::buildVisitWrites(q.c, cfg.eventYear, cfg.baseYear, q.o.number, q.o.tier, q.o.flags,
+  q.nWrites = token::buildVisitWrites(q.c, settings::visitYear(), cfg.baseYear, q.o.number, q.o.tier, q.o.flags,
                                       cfg.chapter, cfg.ndefUrl, q.writes, LINK_MAX_WRITES);
   if (!q.nWrites) {
     q.noWrites = true;
     vlog::event("no tag write built (year %u, base %u, crystal %08lx) - shown anyway",
-                cfg.eventYear, cfg.baseYear, (unsigned long)q.c.anonId);
+                settings::yearKnown() ? cfg.eventYear : 0, cfg.baseYear, (unsigned long)q.c.anonId);
     return;
   }
   issueWrite(now);
@@ -2691,7 +2696,7 @@ void runCrystal() {
   const uint32_t now = millis();
   beginSequence(now);
   Seq &q = s_seq;
-  token::parse(s_cur, cfg.eventYear, cfg.baseYear, q.c);
+  token::parse(s_cur, settings::visitYear(), cfg.baseYear, q.c);
   q.simulated = s_cur.uidLen > 0 && s_cur.uid[0] == SIM_UID0;
   setSeqColour(token::displayColor(q.c), now);
   fx::sparklesClear();
