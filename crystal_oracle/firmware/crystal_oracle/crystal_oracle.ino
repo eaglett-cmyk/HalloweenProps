@@ -79,7 +79,7 @@ void setup() {
       display::setPclk(settings::cfg.pclkMhz * 1000000u);
     const uint16_t year = settings::yearKnown() ? settings::cfg.eventYear : 0;   // 0 = no season's files are touched
     counters::load(year);
-    vlog::begin(year);
+    if (year) vlog::begin(year);         // else the serial console only
     board::backlight(settings::cfg.brightness);
     if (year) status("Year %u  -  %u assets", year, media::assetCount());
     else status("NO YEAR - config.ini not read, nothing written");

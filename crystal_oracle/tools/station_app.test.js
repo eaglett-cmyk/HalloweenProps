@@ -464,6 +464,29 @@ test('the plinth keeps hearing the station while the show waits for a file', t =
   assert.equal(pings(), 0);
 });
 
+test('a still or sprite that failed to download is tried again after a while, a broken one is not', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { media } = await import('../station/js/media.js');
+  const { ImageBitmap, createImageBitmap } = global, warn = console.warn;
+  global.ImageBitmap = class {};
+  global.createImageBitmap = async b => { if (!b.size) throw new Error('not an image'); return new global.ImageBitmap(); };
+  console.warn = () => {};
+  t.after(() => { Object.assign(global, { ImageBitmap, createImageBitmap }); console.warn = warn; server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' }); });
+  let up = false;
+  server = url => { if (!up) throw new TypeError('Load failed'); return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(/broken/.test(url) ? 0 : 8) }; };
+  const drawn = p => media.drawStill(p, { drawImage() {} }), later = async () => { for (let i = 0; i < 8; i++) await tick(); };
+  const still = '/oracle/clips/late.jpg', sprite = '/oracle/sprites/late.png', broken = '/oracle/clips/broken.jpg';
+  drawn(still); media.sprite(sprite); await later();
+  assert.ok(media.stillFailed(still));               // the show goes on with its fallback meanwhile
+  up = true;
+  assert.equal(drawn(still), false); await later(); assert.equal(drawn(still), false);
+  t.mock.timers.tick(10000);
+  drawn(still); media.sprite(sprite); drawn(broken); await later();
+  assert.ok(drawn(still)); assert.ok(media.sprite(sprite));
+  t.mock.timers.tick(60000);
+  assert.ok(media.stillFailed(broken));
+});
+
 test('a sound that failed to download is tried again, a broken one is not', async () => {
   const { media } = await import('../station/js/media.js');
   const { audio } = await import('../station/js/audio.js');

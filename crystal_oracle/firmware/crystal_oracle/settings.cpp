@@ -332,8 +332,10 @@ char *readFile(const char *path, size_t &len) {
 }
 
 // Reads `path`, else a leftover "<path>.tmp" (power cut between the two renames),
-// else `bakPath` (if given). Parses it into `store`. false if nothing was found.
-bool loadIni(const char *path, const char *bakPath, IniStore &store) {
+// else `bakPath` (if given; *fromBak says so: that is an older version). Parses it into `store`.
+// false if nothing was found.
+bool loadIni(const char *path, const char *bakPath, IniStore &store, bool *fromBak = nullptr) {
+  if (fromBak) *fromBak = false;
   size_t len = 0;
   char *text = readFile(path, len);
   if (!text) {
@@ -345,6 +347,7 @@ bool loadIni(const char *path, const char *bakPath, IniStore &store) {
   if (!text && bakPath) {
     text = readFile(bakPath, len);
     if (text) vlog::event("settings: %s missing - using %s", path, bakPath);
+    if (text && fromBak) *fromBak = true;
   }
   if (!text) return false;
   const bool ok = store.parse(text, len);
@@ -894,7 +897,8 @@ bool load() {
   }
 
   IniStore ini;
-  if (!loadIni(CONFIG_PATH, CONFIG_BAK, ini)) {
+  bool fromBak = false;
+  if (!loadIni(CONFIG_PATH, CONFIG_BAK, ini, &fromBak)) {
     vlog::event("settings: no config.ini - built-in defaults");
     validate();
     return false;
@@ -921,6 +925,10 @@ bool load() {
   }
   ini.release();
   validate();
+  if (fromBak && s_yearKnown) {   // the .bak can be from last Halloween
+    s_yearKnown = false;
+    vlog::event("settings: event_year %u comes from the .bak - not trusted, put config.ini back", cfg.eventYear);
+  }
   vlog::event("settings: config.ini %u keys used, %u unknown, %u bad - year %u, reader %s, button %s", used,
               unknown, bad, cfg.eventYear, READER_NAMES[cfg.reader], cfg.hasButton ? "yes" : "no (taps bless)");
   return true;

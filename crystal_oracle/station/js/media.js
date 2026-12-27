@@ -8,6 +8,7 @@ const s_index = { ok: false, assetsOk: false, dirs: { clips: new Set(), voice: n
 const s_buffers = new Map();    // path -> ArrayBuffer | Promise<ArrayBuffer>
 const s_stills = new Map();     // path -> ImageBitmap | 'loading' | 'failed'
 let s_bytesLoaded = 0;
+const STILL_RETRY_MS = 10000;     // a still or sprite that could not be downloaded is asked for again after this
 const FETCH_TIMEOUT_MS = 60000;   // a download that hangs is given up, so the next request can try again
 
 async function fetchBuffer(path) {
@@ -17,6 +18,20 @@ async function fetchBuffer(path) {
   const b = await r.arrayBuffer();
   s_bytesLoaded += b.byteLength;
   return b;
+}
+
+// Loads and decodes an image into s_stills. A file that cannot be decoded stays 'failed'; one that could not be
+// downloaded only for STILL_RETRY_MS (the Wi-Fi may be back by then).
+function loadBitmap(path, type, what) {
+  s_stills.set(path, 'loading');
+  let loaded = false;
+  media.getBuffer(path).then(buf => { loaded = true; return createImageBitmap(new Blob([buf], { type })); })
+    .then(bm => s_stills.set(path, bm))
+    .catch(e => {
+      console.warn(what, path, e.message);
+      s_stills.set(path, 'failed');
+      if (!loaded) setTimeout(() => s_stills.delete(path), STILL_RETRY_MS);
+    });
 }
 
 export const media = {
@@ -86,11 +101,7 @@ export const media = {
     let s = s_stills.get(path);
     if (s instanceof ImageBitmap) { ctx.drawImage(s, 0, 0, 800, 480); return true; }
     if (s === 'failed') return false;
-    if (!s) {
-      s_stills.set(path, 'loading');
-      this.getBuffer(path).then(buf => createImageBitmap(new Blob([buf], { type: 'image/jpeg' })))
-        .then(bm => s_stills.set(path, bm)).catch(e => { console.warn('still', path, e.message); s_stills.set(path, 'failed'); });
-    }
+    if (!s) loadBitmap(path, 'image/jpeg', 'still');
     return false;
   },
   stillFailed(path) { return s_stills.get(path) === 'failed'; },
@@ -98,11 +109,7 @@ export const media = {
   sprite(path) {
     const s = s_stills.get(path);
     if (s instanceof ImageBitmap) return s;
-    if (!s) {
-      s_stills.set(path, 'loading');
-      this.getBuffer(path).then(buf => createImageBitmap(new Blob([buf], { type: 'image/png' })))
-        .then(bm => s_stills.set(path, bm)).catch(e => { console.warn('sprite', path, e.message); s_stills.set(path, 'failed'); });
-    }
+    if (!s) loadBitmap(path, 'image/png', 'sprite');
     return null;
   },
   Clip: null,   // set below

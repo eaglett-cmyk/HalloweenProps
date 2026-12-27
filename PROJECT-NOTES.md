@@ -1226,3 +1226,10 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
     file written by PowerShell (with a BOM) counts, and the host menu saves only the setting that was changed. Station
     tests: 34. Reload the station page at next use. Left: a tab left open since last season can still save its numbers
     while `state.json` is damaged, or keep its year when two tabs load at the same moment after a reset: open one tab.
+
+## 2026-12-27 — fixes from the nightly Codex review (merged; firmware NOT flashed yet)
+  - Owner: "all of it". Screen firmware: a year read from `config.ini.bak` is not trusted (it can be last season's): the screen shows
+    NO YEAR and writes nothing until `config.ini` is back on the card. Without a year `vlog` logs to the serial console only.
+  - Station: a still or sprite that could not be downloaded is asked for again after 10 s (a broken file is not). Reload the page
+    at next use.
+  - Compiled with the FQBN in the README; station tests 35. Not run on the screen or the iPad.
