@@ -60,6 +60,7 @@ function applyKV(key, value) {
   if (!f) return false;
   const [field, type] = f;
   const s = String(value).trim();
+  if (key === YEAR_KEY && !isYear(s)) return true;   // "2026-2027" is not 2026: the year stays unknown (checkYear)
   switch (type) {
     case 'int': { const n = parseInt(s, 10); if (Number.isFinite(n)) cfg[field] = n; break; }
     case 'bool': { const b = parseBool(s); if (b !== undefined) cfg[field] = b; break; }
@@ -75,10 +76,11 @@ function applyKV(key, value) {
 // but no crystal is written, no visit is saved (loadCounters / saveCounters) and the meter stands still. The counters
 // still run while the page is open: the prize pacing goes by them.
 const YEAR_KEY = 'station.event_year';
+const isYear = v => /^\d{4}$/.test(String(v ?? '').trim());
 let s_yearKnown = false, s_yearDoubt = '';
 function checkYear() {
   s_yearDoubt = '';
-  const said = [parseIni(s_iniText).get(YEAR_KEY), s_overrides[YEAR_KEY]].some(v => parseInt(v, 10) === cfg.eventYear);
+  const said = [parseIni(s_iniText).get(YEAR_KEY), s_overrides[YEAR_KEY]].some(v => isYear(v) && Number(v) === cfg.eventYear);
   s_yearKnown = said && cfg.eventYear >= cfg.baseYear && cfg.eventYear < cfg.baseYear + MAX_YEARS;
 }
 export function yearKnown() { return s_yearKnown; }
@@ -268,7 +270,8 @@ export async function loadCounters() {
     if (r.ok) { remote = await r.json(); s_lastServerOk = true; }
   } catch { s_lastServerOk = false; }
   const menuYear = s_overrides[YEAR_KEY];
-  if (!remote && s_yearKnown && menuYear !== undefined && parseInt(parseIni(s_iniText).get(YEAR_KEY), 10) !== cfg.eventYear) {
+  const cardYear = parseIni(s_iniText).get(YEAR_KEY);
+  if (!remote && s_yearKnown && menuYear !== undefined && !(isYear(cardYear) && Number(cardYear) === cfg.eventYear)) {
     s_yearKnown = false; s_yearDoubt = menuYear;     // maybe last season's
     year = s_cntYear = 0;
   }

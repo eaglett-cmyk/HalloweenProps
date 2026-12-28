@@ -295,6 +295,16 @@ test('a voice line still loading when a newer one starts is never played', async
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
 
+// ---------------------------------------------------------------- the card's index comes at the second try
+test('captions are asked for after the index that had to be fetched again', async () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../station/js/main.js'), 'utf8');
+  const code = src.slice(src.indexOf('async function fetchText'), src.indexOf('function setStatus')) + src.slice(src.indexOf('async function boot()'), src.indexOf('  S.loadConfig(configTxt);')) + 'return [configTxt, captionsTxt]; }\nreturn boot();';
+  let tries = 0;
+  const media = { async load() { await null; tries++; }, indexOk: () => tries > 1, hasConfig: () => tries > 1, hasCaptions: () => tries > 1 };
+  const got = await new Function('media', 'fetch', 'setStatus', 'setTimeout', code)(media, async p => ({ ok: true, text: async () => 'text of ' + p }), () => {}, f => f());
+  assert.deepEqual(got, ['text of /oracle/config.ini', 'text of /oracle/captions.ini']);
+});
+
 // ---------------------------------------------------------------- config.ini did not load
 test('without a year from config.ini or the menu nothing is written, cleared or counted', async t => {
   const token = await import('../station/js/token.js');
@@ -306,7 +316,7 @@ test('without a year from config.ini or the menu nothing is written, cleared or 
   const writes = () => [token.buildClearYearWrites(img, S.visitYear(), 2026).writes.length,
     token.buildVisitWrites(token.parse({ ...img, pages: new Uint8Array(148) }, S.visitYear(), 2026), S.visitYear(), 2026, 50, 1, 0, 1, 'x.y').length];
 
-  for (const ini of ['', '[odds]\nrare_pct = 10', '[station]\nevent_year = 2024', '[station]\nevent_year = soon']) {
+  for (const ini of ['', '[odds]\nrare_pct = 10', '[station]\nevent_year = 2024', '[station]\nevent_year = soon', '[station]\nevent_year = 2026-2027', '[station]\nevent_year = 2026.5']) {
     await boot(ini);
     assert.equal(S.yearKnown(), false, JSON.stringify(ini));
     assert.deepEqual(writes(), [0, 0]);                              // 2026's visit stays on the crystal
@@ -328,6 +338,14 @@ test('without a year from config.ini or the menu nothing is written, cleared or 
   assert.equal(S.visitYear(), 2027);
   assert.equal(S.counters.visits, 30);
   assert.ok(writes().every(n => n > 0));
+  // 2026-12-28: a garbled year on the card does not confirm the menu's when the server is away
+  localStorage.setItem('station.cfgOverrides', '{"station.event_year":"2026"}');
+  const online = server; server = () => { throw new Error('offline'); };
+  await boot('[station]\nevent_year = 2026-2027');
+  assert.deepEqual([S.yearKnown(), S.yearDoubt()], [false, '2026']);
+  await boot('[station]\nevent_year = 2026');
+  assert.equal(S.yearKnown(), true);
+  server = online;
   localStorage.setItem('station.cfgOverrides', '{"station.event_year":"2027"}');   // set in the host menu: known without the file
   await boot('');
   assert.equal(S.visitYear(), 2027);

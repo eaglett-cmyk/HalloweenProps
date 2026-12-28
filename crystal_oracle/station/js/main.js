@@ -13,7 +13,7 @@ import { show } from './show.js';
 import * as fx from './fx.js';
 import { service, sim } from './service.js';
 
-const BUILD = '2026-12-22a';
+const BUILD = '2026-12-28a';
 // page errors go to the station's events.log too (the iPad has no console in Guided Access)
 document.getElementById('start-reload').addEventListener('click', () => location.reload());
 window.addEventListener('error', e => { try { vlog.event(`page error: ${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`); } catch {} });
@@ -85,10 +85,8 @@ function prefetchAll() {
 async function boot() {
   setStatus('Loading the card...');
   await media.load();
-  const [configTxt, captionsTxt] = await Promise.all([
-    fetchConfig(),
-    media.hasCaptions() ? fetchText('/oracle/captions.ini') : '',
-  ]);
+  const configTxt = await fetchConfig();   // first: it asks for the index again when that failed, and the index says if there are captions
+  const captionsTxt = media.hasCaptions() ? await fetchText('/oracle/captions.ini') : '';
   S.loadConfig(configTxt);
   fitCanvas();   // config.ini may set [station] fit
   S.loadWords(captionsTxt);

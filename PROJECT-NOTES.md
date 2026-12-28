@@ -1227,6 +1227,10 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
     tests: 34. Reload the station page at next use. Left: a tab left open since last season can still save its numbers
     while `state.json` is damaged, or keep its year when two tabs load at the same moment after a reset: open one tab.
 
+## 2026-12-28 — station: fixes from the nightly Codex review (merged; build `2026-12-28a`)
+  - Owner: "Yes, all of it". `event_year` must be four digits ("2026-2027" was taken for 2026 and crystals were written); captions are asked for
+    after the card's index, also when that came at the second try. Reload the page at next use. Station tests and the full e2e pass (0 page errors).
+
 ## 2026-12-27 — fixes from the nightly Codex review (merged; firmware NOT flashed yet)
   - Owner: "all of it". Screen firmware: a year read from `config.ini.bak` is not trusted (it can be last season's): the screen shows
     NO YEAR and writes nothing until `config.ini` is back on the card. Without a year `vlog` logs to the serial console only.
