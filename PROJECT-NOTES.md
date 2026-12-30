@@ -1231,6 +1231,7 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
   - Owner: "Yes" to all 26 fixes. Screen firmware and iPad station: the bowl icon is shown for a moment also when its line cannot be played (no sound, a bad
     file); simulated crystals have a rush and a group of their own (`swapCrowd()`), so a bench test no longer hurries a real visitor or takes the circle.
   - Screen firmware only (`service.cpp`): the service menu keeps a saved number that lies outside a stepper's range, and shows the right highest loyalty bonus.
+  - The screen firmware compiles (27 % of the flash; a first build takes about 13 minutes).
   - Station tests pass (`station_app`, `station_sync`; `station_batch` 3 of 3 provisioned). Not run on the screen or the iPad. Flash the screen together with
     the 12-27 changes; reload the station page at next use (`BUILD` in `main.js` still says `2026-12-28a`).
 
