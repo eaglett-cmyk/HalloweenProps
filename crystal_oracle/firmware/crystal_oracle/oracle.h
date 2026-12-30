@@ -56,6 +56,9 @@ bool rush(uint32_t nowMs);
 
 // ---- groups ("the circle is complete") ----
 uint8_t groupSize(uint32_t nowMs);   // crystals placed in the current group (gap < groupGapSec)
+// Simulated crystals have a rush and a group of their own, so a bench test never hurries a real visitor
+// or takes the circle from a real group. Call it before a simulated sequence starts and after it ended.
+void    swapCrowd();
 bool    circleDue(uint32_t nowMs);   // true once per group, when it reaches 3
 
 }  // namespace oracle

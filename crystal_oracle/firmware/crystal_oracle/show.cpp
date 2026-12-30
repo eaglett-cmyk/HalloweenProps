@@ -253,6 +253,7 @@ struct Step {
   bool     bowlMini = false;           // small reminder icon (after the reveal)
   uint8_t  bowlPart = NO_PART;
   uint32_t bowlAt = UINT32_MAX;
+  uint32_t bowlFallback = UINT32_MAX;   // from here on if that line never starts (no sound, a bad file)
   Overlay  overlay = nullptr;          // drawn before the caption band
   Overlay  band = nullptr;             // drawn after the caption band (bottom-band elements)
   Tick     tick = nullptr;
@@ -462,6 +463,10 @@ bool        s_moonFinaleDue = false;
 GroupMember s_group[GROUP_MAX];
 uint8_t     s_groupN = 0;
 uint32_t    s_groupLastMs = 0;
+// ... and the simulated crystals' own one (swapCrowd)
+GroupMember s_groupAside[GROUP_MAX];
+uint8_t     s_groupAsideN = 0;
+uint32_t    s_groupAsideMs = 0;
 
 VariantMemo s_memo[MEMO_MAX];
 uint8_t     s_memoN = 0;
@@ -1348,12 +1353,17 @@ void timedPartCaptions(uint32_t t) {
   }
 }
 
+constexpr uint32_t BOWL_ALONE_MS = 1200;
 bool stepFinished(uint32_t t) {
   const Step &st = s_step;
   if (t >= st.maxMs) return true;
   if (!s_run.allDone) return false;
   const uint32_t voiceEnd = s_run.doneAt ? s_run.doneAt + VOICE_TAIL_MS : 0;
-  return t >= max(st.minMs, voiceEnd);
+  // the bowl's line could not be played: its icon alone needs a moment to be seen
+  uint32_t bowlEnd = 0;
+  if (st.bowlPart != NO_PART && s_run.lastStarted < (int8_t)st.bowlPart)
+    bowlEnd = (s_bowlFirstT >= 0 ? (uint32_t)s_bowlFirstT : st.bowlFallback) + BOWL_ALONE_MS;
+  return t >= max(max(st.minMs, voiceEnd), bowlEnd);
 }
 
 // ------------------------------------------------------------------ glow anchor
@@ -1658,7 +1668,9 @@ bool bowlVisible(uint32_t t) {
   const Step &st = s_step;
   if (st.bowlTier < 0) return false;
   if (t >= st.bowlAt) return true;
-  return st.bowlPart != NO_PART && s_run.lastStarted >= (int8_t)st.bowlPart;
+  if (st.bowlPart == NO_PART) return false;
+  if (s_run.lastStarted >= (int8_t)st.bowlPart) return true;
+  return s_run.allDone && t >= st.bowlFallback;   // the line is not coming: the grown-up still has to see the icon
 }
 
 void drawStepBowl(uint32_t t) {
@@ -1763,7 +1775,7 @@ uint8_t addVoice(Step &st, const char *group, uint8_t variant = 0, const char *c
 }
 
 // The bowl line as the step's next part: the icon appears when it starts (or,
-// if there's no bowl line on the card, at `fallbackAt`; at worst in the last 1.2 s).
+// if there's no bowl line on the card or it can't be played, at `fallbackAt`; at worst in the last 1.2 s).
 void addBowlPart(Step &st, uint8_t tier, uint32_t notBefore, uint32_t fallbackAt) {
   tier = clampTier(tier);
   s_seq.bowlTier = (int8_t)tier;
@@ -1773,6 +1785,7 @@ void addBowlPart(Step &st, uint8_t tier, uint32_t notBefore, uint32_t fallbackAt
   if (voiceExists(g)) {
     st.bowlPart = addVoice(st, g, 0, s_w.bowlName[tier], notBefore);
     st.bowlAt = st.maxMs > 1200 ? st.maxMs - 1200 : 0;
+    st.bowlFallback = fallbackAt;
   } else {
     st.bowlAt = fallbackAt;
   }
@@ -2250,6 +2263,22 @@ void moonfullOverlay(uint32_t t) {
 
 // ================================================================== flows
 
+// The visitors' rush and group make room for those of the simulated crystals, and come back.
+void swapCrowd() {
+  oracle::swapCrowd();
+  for (uint8_t i = 0; i < GROUP_MAX; i++) {
+    const GroupMember m = s_group[i];
+    s_group[i] = s_groupAside[i];
+    s_groupAside[i] = m;
+  }
+  const uint8_t n = s_groupN;
+  s_groupN = s_groupAsideN;
+  s_groupAsideN = n;
+  const uint32_t ms = s_groupLastMs;
+  s_groupLastMs = s_groupAsideMs;
+  s_groupAsideMs = ms;
+}
+
 void beginSequence(uint32_t now) {
   s_seq = Seq();
   s_seq.active = true;
@@ -2285,6 +2314,7 @@ void endSequence() {
   // first visit's awakening). Real crowds still trigger rush (visits, 5 starts).
   const bool armsGap = !(q.path && (strcmp(q.path, "sleepy") == 0 || strcmp(q.path, "nocrystal") == 0));
   oracle::sequenceEnded(now, armsGap);
+  if (q.simulated) swapCrowd();    // the real visitors' again (runCrystal put it aside)
   q.active = false;
   s_lastCallMs = now;              // next attract call a full interval from now
   s_ledCycleMs = now;              // and the ring keeps the idle colour for a moment
@@ -2694,10 +2724,12 @@ void revealChain() {
 // ---- whole sequences
 void runCrystal() {
   const uint32_t now = millis();
+  const bool simulated = s_cur.uidLen > 0 && s_cur.uid[0] == SIM_UID0;
+  if (simulated) swapCrowd();      // endSequence puts it back
   beginSequence(now);
   Seq &q = s_seq;
   token::parse(s_cur, settings::visitYear(), cfg.baseYear, q.c);
-  q.simulated = s_cur.uidLen > 0 && s_cur.uid[0] == SIM_UID0;
+  q.simulated = simulated;
   setSeqColour(token::displayColor(q.c), now);
   fx::sparklesClear();
 

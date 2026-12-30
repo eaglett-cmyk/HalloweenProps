@@ -108,7 +108,40 @@ void noteCrystal(uint32_t anonId, uint32_t now) {
   if (s_groupCount < 255) s_groupCount++;
 }
 
+// All of the above, for swapCrowd().
+struct Crowd {
+  bool rushOn = false, inSeq = false, haveEnd = false;
+  uint32_t lastEndMs = 0, lastActivityMs = 0, starts[RUSH_BURST_N] = {0};
+  uint8_t nStarts = 0, startHead = 0;
+  uint32_t groupIds[GROUP_IDS] = {0};
+  uint8_t groupIdN = 0, groupCount = 0;
+  uint32_t groupLastMs = 0;
+  bool groupAlive = false, circleFired = false, seqPending = false;
+};
+Crowd s_aside;   // the other one: the simulated crystals', or the visitors' while one of those plays
+
+template <typename T> void swapv(T &a, T &b) { const T t = a; a = b; b = t; }
+
 }  // namespace
+
+void swapCrowd() {
+  Crowd &c = s_aside;
+  swapv(s_rushOn, c.rushOn);
+  swapv(s_inSeq, c.inSeq);
+  swapv(s_haveEnd, c.haveEnd);
+  swapv(s_lastEndMs, c.lastEndMs);
+  swapv(s_lastActivityMs, c.lastActivityMs);
+  for (uint8_t i = 0; i < RUSH_BURST_N; i++) swapv(s_starts[i], c.starts[i]);
+  swapv(s_nStarts, c.nStarts);
+  swapv(s_startHead, c.startHead);
+  for (uint8_t i = 0; i < GROUP_IDS; i++) swapv(s_groupIds[i], c.groupIds[i]);
+  swapv(s_groupIdN, c.groupIdN);
+  swapv(s_groupCount, c.groupCount);
+  swapv(s_groupLastMs, c.groupLastMs);
+  swapv(s_groupAlive, c.groupAlive);
+  swapv(s_circleFired, c.circleFired);
+  swapv(s_seqPending, c.seqPending);
+}
 
 // ------------------------------------------------------------- ranks ----
 uint8_t rankFor(uint8_t visitsAfter) {   // 1, 2, 3, 4, 5, 6-7, 8+  ->  1..7

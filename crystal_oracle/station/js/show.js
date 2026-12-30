@@ -43,7 +43,7 @@ const BAND_BOWL_X0 = 104, BAND_BOWL_Y = 422, BAND_BOWL_SIZE = 88, MINI_BOWL_SIZE
 // Edge-anchored reveal art follows the visible part of the frame (main.js crops the sides on an iPad).
 const numArtX = () => NUM_ART_X0 - (W - fx.SAFE_R), bandBowlX = () => BAND_BOWL_X0 + fx.SAFE_L;
 const HINT_L = 132, HINT_R = 668, RECALL_EDGE_X = 116, RECALL_Y = 150, SERVICE_ZONE = 100, SLEEPY_WHITE = 0x707888;
-const VOICE_TAIL_MS = 250, PART_MIN_ROOM_MS = 1500, VOICE_STUCK_MS = 1500, LONG_PRESS_MS = 3000, ATTRACT_LOOP_MS = 20000;
+const VOICE_TAIL_MS = 250, BOWL_ALONE_MS = 1200, PART_MIN_ROOM_MS = 1500, VOICE_STUCK_MS = 1500, LONG_PRESS_MS = 3000, ATTRACT_LOOP_MS = 20000;
 const MUSIC_RETRY_MS = 15000, SIM_WRITE_MS = 400, CAPTION_SWAP_MS = 2500, LED_CYCLE_MS = 6000, AURA_STEP_MS = 250, MUNCH_AT_MS = 5400;
 const MOON_EASE_MS = 1500, MOON_PULSE_UP_MS = 300, MOON_PULSE_DOWN_MS = 1500, CHARGE_STEP_PCT = 12, MAX_EVENTS_PER_FRAME = 8;
 const MAX_GAGS = 5, GROUP_MAX = 8, MAX_PARTS = 6, NO_PART = 0xFF;
@@ -74,7 +74,7 @@ function newStep(m) {
   return { mode: m, vis: ['', '', ''], visVariant: 0, voice: [], voiceVar: [], partCap: [], partNotBefore: [], nVoice: 0, coherent: true,
            caption: '', fbTitle: null, titleDup: null, minMs: 0, maxMs: 0, minFromClip: false, loop: false, freeze: false, interruptible: false,
            rainbow: false, crystalTint: false, energy: 120, rgb: 0x8B5CF6, ambient: 0, sfx: -1, chime: -1,
-           bowlTier: -1, bowlMini: false, bowlPart: NO_PART, bowlAt: Infinity, overlay: null, band: null, tick: null };
+           bowlTier: -1, bowlMini: false, bowlPart: NO_PART, bowlAt: Infinity, bowlFallback: Infinity, overlay: null, band: null, tick: null };
 }
 function newRun() { return { part: 0, speaking: false, allDone: false, anySpoke: false, lastStarted: -1, partStart: 0, partDur: 0, doneAt: 0, variant: 0, path: '', starting: false }; }
 function newSeq() {
@@ -105,6 +105,7 @@ let s_idleRgb = 0x8B5CF6, s_musicFile = false, s_musicFullFile = false, s_musicC
 let s_attractLoopsSeen = 0, s_loopsSinceChapter = 0, s_munchLoop = -1, s_ledCycleMs = 0, s_ledIdx = 0, s_chapterAvail = false, s_begun = false;
 let s_moonFrom = 0, s_moonTo = 0, s_moonAt = 0, s_moonPulseAt = 0, s_moonFinaleDue = false;
 const s_group = []; let s_groupLastMs = 0;
+let s_groupAside = { list: [], last: 0 };   // the simulated crystals' own one (swapCrowd)
 const s_memo = new Map();   // group -> the variants played most recently (oldest first, at most RECENT_MAX)
 const RECENT_MAX = 4;       // a group of up to 5 travelers in a row hears no take twice (when a line has 5+)
 let s_canvas = null, s_ctx = null, s_running = false;
@@ -510,7 +511,9 @@ function stepFinished(t) {
   if (t >= st.maxMs) return true;
   if (!s_run.allDone || s_run.starting) return false;
   const voiceEnd = s_run.doneAt ? s_run.doneAt + VOICE_TAIL_MS : 0;
-  return t >= Math.max(st.minMs, voiceEnd);
+  // the bowl's line could not be played: its icon alone needs a moment to be seen
+  const bowlEnd = st.bowlPart !== NO_PART && s_run.lastStarted < st.bowlPart ? (s_bowlFirstT >= 0 ? s_bowlFirstT : st.bowlFallback) + BOWL_ALONE_MS : 0;
+  return t >= Math.max(st.minMs, voiceEnd, bowlEnd);
 }
 
 // ---------------------------------------------------------------- anchor / meter / fx per step
@@ -641,7 +644,9 @@ function bowlVisible(t) {
   const st = s_step;
   if (st.bowlTier < 0) return false;
   if (t >= st.bowlAt) return true;
-  return st.bowlPart !== NO_PART && s_run.lastStarted >= st.bowlPart;
+  if (st.bowlPart === NO_PART) return false;
+  if (s_run.lastStarted >= st.bowlPart) return true;
+  return s_run.allDone && t >= st.bowlFallback;   // the line is not coming (no sound, a bad file): the icon still has to show
 }
 function drawStepBowl(t) {
   const st = s_step;
@@ -745,7 +750,7 @@ function addBowlPart(st, tier, notBefore, fallbackAt, award = true) {
   s_seq.bowlTier = tier; st.bowlTier = tier;
   let g = `bowl_${cue.BOWL_KEY[tier]}`, cap = s_w.bowlName[tier];
   if (cfg.chests && voiceExists(`chest_${cue.BOWL_KEY[tier]}`)) { g = `chest_${cue.BOWL_KEY[tier]}`; cap = s_w.chestName[tier]; }
-  if (voiceExists(g)) { st.bowlPart = addVoice(st, g, 0, cap, notBefore); st.bowlAt = st.maxMs > 1200 ? st.maxMs - 1200 : 0; }
+  if (voiceExists(g)) { st.bowlPart = addVoice(st, g, 0, cap, notBefore); st.bowlAt = st.maxMs > 1200 ? st.maxMs - 1200 : 0; st.bowlFallback = fallbackAt; }
   else st.bowlAt = fallbackAt;
 }
 function setTiming(st, tm) { st.minMs = timingMin(tm); st.maxMs = Math.max(st.minMs, timingMax(tm)); }
@@ -1018,6 +1023,13 @@ function moonfullOverlay(t) {
 }
 
 // ================================================================== flows
+// The visitors' rush and group make room for those of the simulated crystals, and come back.
+function swapCrowd() {
+  oracle.swapCrowd();
+  const mine = { list: s_group.slice(), last: s_groupLastMs };
+  s_group.splice(0, s_group.length, ...s_groupAside.list); s_groupLastMs = s_groupAside.last;
+  s_groupAside = mine;
+}
 function beginSequence(t) { s_seq = newSeq(); s_seq.active = true; s_seq.toffeeStage = toffeeStage(); s_seq.toffeeT0 = t; oracle.sequenceStarted(t); s_seq.rush = oracle.rush(t); s_buttonReq = s_tapReq = false; }
 function endSequence() {
   const q = s_seq, t = now();
@@ -1036,6 +1048,7 @@ function endSequence() {
   link.led(LED.IDLE, s_idleRgb);
   const armsGap = !(q.path === 'sleepy' || q.path === 'nocrystal');
   oracle.sequenceEnded(t, armsGap);
+  if (q.simulated) swapCrowd();   // the real visitors' again (runCrystal put it aside)
   q.active = false;
   s_lastCallMs = t; s_ledCycleMs = t; s_seqEndMs = t; s_seqEnded = true;
 }
@@ -1264,10 +1277,12 @@ async function revealChain() {
 // ---- whole sequences
 async function runCrystal() {
   const t = now();
+  const simulated = link.isSimUid(s_cur.uid, s_cur.uidLen);
+  const c = token.parse(s_cur, S.visitYear(), cfg.baseYear);
+  if (simulated) swapCrowd();   // endSequence puts it back
   beginSequence(t);
   const q = s_seq;
-  q.c = token.parse(s_cur, S.visitYear(), cfg.baseYear);
-  q.simulated = link.isSimUid(s_cur.uid, s_cur.uidLen);
+  q.c = c; q.simulated = simulated;
   // [station] fresh_colour: a blank crystal is that colour (shown now, written with its first visit)
   if (q.c.kind === token.Kind.Fresh && cfg.freshColour >= 1 && cfg.freshColour <= S.colorCount()) q.c.color = cfg.freshColour;
   setSeqColour(token.displayColor(q.c), t);

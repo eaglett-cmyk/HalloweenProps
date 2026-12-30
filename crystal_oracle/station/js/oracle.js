@@ -157,6 +157,18 @@ export function groupSize(now) {
   const known = groupExpired(now) ? 0 : s_groupCount;
   return (s_seqPending && known < 255) ? known + 1 : known;
 }
+// Simulated crystals have a rush and a group of their own, so a test never hurries a real visitor or takes
+// the circle from a real group. Call it before a simulated sequence starts and after it ended.
+let s_aside = null;
+export function swapCrowd() {
+  const mine = { on: s_rushOn, inSeq: s_inSeq, haveEnd: s_haveEnd, end: s_lastEndMs, act: s_lastActivityMs, starts: s_starts.slice(), n: s_nStarts, head: s_startHead,
+    ids: s_groupIds, count: s_groupCount, last: s_groupLastMs, alive: s_groupAlive, fired: s_circleFired, pending: s_seqPending };
+  const o = s_aside || { on: false, inSeq: false, haveEnd: false, end: 0, act: 0, starts: s_starts.map(() => 0), n: 0, head: 0, ids: [], count: 0, last: 0, alive: false, fired: false, pending: false };
+  s_rushOn = o.on; s_inSeq = o.inSeq; s_haveEnd = o.haveEnd; s_lastEndMs = o.end; s_lastActivityMs = o.act;
+  o.starts.forEach((v, i) => { s_starts[i] = v; }); s_nStarts = o.n; s_startHead = o.head;
+  s_groupIds = o.ids; s_groupCount = o.count; s_groupLastMs = o.last; s_groupAlive = o.alive; s_circleFired = o.fired; s_seqPending = o.pending;
+  s_aside = mine;
+}
 export function circleDue(now) {
   if (s_circleFired || groupSize(now) < 3) return false;
   s_circleFired = true;

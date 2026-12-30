@@ -217,6 +217,41 @@ test('a simulated crystal pushed aside by a real one does not keep the tap bless
   localStorage.m.clear();
 });
 
+test('simulated crystals neither hurry the next real visitor nor join their group', async () => {
+  const oracle = await import('../station/js/oracle.js');
+  S.loadConfig('[station]\nevent_year = 2027'); await S.loadCounters();
+  await playShow(async ({ show, idle }) => {
+    await idle();
+    clock += 10 * 60 * 1000;                                         // whoever was here before is long gone
+    for (let i = 0; i < 3; i++) { show.simulate(sim.oursImage({ visits: 0, colour: 1 })); await tick(); await idle(); }
+    assert.equal(oracle.rush(clock), false, 'three in a row are a rush only for the simulated ones');
+    assert.equal(oracle.groupSize(clock), 0);
+    sock.say(placed(11)); stone = true;
+    for (let i = 0; i < 20 && !show.state().seq; i++) await tick();
+    await idle();
+    assert.equal(oracle.groupSize(clock), 1, 'the real one starts a group of its own');
+    sock.say(removed(11)); stone = false; await tick(); await tick(); await idle();
+    show.simulate(sim.oursImage({ visits: 0, colour: 1 })); await tick(); await idle();
+    assert.equal(oracle.groupSize(clock), 1, 'and a simulated one after it does not join');
+  });
+  localStorage.m.clear();
+});
+
+test('the bowl icon shows although its line can not be played', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../station/js/show.js'), 'utf8').replace(/\r\n/g, '\n');
+  const at = src.indexOf('function bowlVisible('), code = src.slice(at, src.indexOf('\n}\n', at) + 2);
+  const step = { bowlTier: 1, bowlPart: 1, bowlAt: 9000, bowlFallback: 2000 };
+  const seen = (t, run) => new Function('s_step', 's_run', 'NO_PART', code + 'return bowlVisible(' + t + ');')(step, run, 0xFF);
+  assert.equal(seen(3000, { lastStarted: 0, allDone: true }), true, 'no line: from the time it would have started');
+  assert.equal(seen(1000, { lastStarted: 0, allDone: true }), false);
+  assert.equal(seen(3000, { lastStarted: 0, allDone: false }), false, 'the line before it is still running');
+  assert.equal(seen(1000, { lastStarted: 1, allDone: false }), true, 'with the line, when it starts');
+  const from = src.indexOf('function stepFinished('), end = src.slice(from, src.indexOf('\n}\n', from) + 2);
+  const done = (t, lastStarted) => new Function('s_step', 's_run', 's_bowlFirstT', 'const NO_PART = 255, VOICE_TAIL_MS = 250, BOWL_ALONE_MS = 1200;' + end + 'return stepFinished(' + t + ');')(
+    { maxMs: 9000, minMs: 2000, bowlPart: 1, bowlFallback: 2000 }, { allDone: true, doneAt: 5000, lastStarted }, 5000);
+  assert.deepEqual([done(5300, 0), done(6200, 0), done(5300, 1)], [false, true, true], 'and stays long enough to be seen');
+});
+
 test('without a year the meter stands still and never plays its finale', async () => {
   const visit = async (ini, uids) => {
     localStorage.m.clear();

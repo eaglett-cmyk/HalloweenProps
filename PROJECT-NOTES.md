@@ -1227,6 +1227,13 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
     tests: 34. Reload the station page at next use. Left: a tab left open since last season can still save its numbers
     while `state.json` is damaged, or keep its year when two tabs load at the same moment after a reset: open one tab.
 
+## 2026-12-30 — fixes from the nightly Codex review (merged; firmware NOT flashed yet)
+  - Owner: "Yes" to all 26 fixes. Screen firmware and iPad station: the bowl icon is shown for a moment also when its line cannot be played (no sound, a bad
+    file); simulated crystals have a rush and a group of their own (`swapCrowd()`), so a bench test no longer hurries a real visitor or takes the circle.
+  - Screen firmware only (`service.cpp`): the service menu keeps a saved number that lies outside a stepper's range, and shows the right highest loyalty bonus.
+  - Station tests pass (`station_app`, `station_sync`; `station_batch` 3 of 3 provisioned). Not run on the screen or the iPad. Flash the screen together with
+    the 12-27 changes; reload the station page at next use (`BUILD` in `main.js` still says `2026-12-28a`).
+
 ## 2026-12-28 — station: fixes from the nightly Codex review (merged; build `2026-12-28a`)
   - Owner: "Yes, all of it". `event_year` must be four digits ("2026-2027" was taken for 2026 and crystals were written); captions are asked for
     after the card's index, also when that came at the second try. Reload the page at next use. Station tests and the full e2e pass (0 page errors).

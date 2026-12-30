@@ -282,6 +282,9 @@ bool toggleRow(int16_t y, const char *label, bool &v) {
 
 template <typename T>
 void bump(T &v, int dir, int step, int lo, int hi) {
+  // config.ini may hold more (or less) than a stepper goes to: such a value moves on from where it is
+  if ((int)v < lo) lo = (int)v;
+  if ((int)v > hi) hi = (int)v;
   int x = (int)v + dir * step;
   if (x < lo) x = lo;
   if (x > hi) x = hi;
@@ -724,9 +727,9 @@ void pageOdds(uint32_t now) {
           T < N ? T : N, cfg.firstNoTrick ? "no tricks on a first visit" : "tricks on first visits too");
   else
     text(X0, 388, "Legendary + rare are over 100 % - lower one of them.", FONT_S, C_BAD);
-  const int lo = (int)cfg.loyaltyRarePct * 3 < cfg.loyaltyCapPct ? cfg.loyaltyRarePct * 3 : cfg.loyaltyCapPct;
+  const int most = cfg.loyaltyRarePct ? cfg.loyaltyCapPct : 0;   // every earlier visit counts, up to the cap (oracle.cpp)
   textf(X0, 410, FONT_S, C_DIM, "Returning: rare +%u%% per earlier visit (max +%d%%)%s", cfg.loyaltyRarePct,
-        lo, cfg.pityAfter ? "; pity = a sure rare" : "");
+        most, cfg.pityAfter ? "; pity = a sure rare" : "");
   textf(X0, 432, FONT_S, (cfg.rareStock || cfg.legendStock) ? C_WARN : C_DIM, "%s",
         (cfg.rareStock || cfg.legendStock) ? "Stock limits are on (Mode page): they pace these chances."
                                            : "Changes count from the next visit; saved on EXIT.");
