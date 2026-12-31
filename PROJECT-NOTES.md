@@ -1227,6 +1227,14 @@ steady ~1 s hold); set 0 to pre-write links at the bench with the ACR1252 (insta
     tests: 34. Reload the station page at next use. Left: a tab left open since last season can still save its numbers
     while `state.json` is damaged, or keep its year when two tabs load at the same moment after a reset: open one tab.
 
+## 2026-12-31 — fixes from the nightly Codex review (merged; station build `2026-12-31a`; firmware NOT flashed yet)
+  - nightly Codex review; owner: "Yes, all of them". iPad station and screen firmware: a chest award that could not be sent is tried again until the reveal is over; the station
+    then plays (or, without the recording, writes) "ask the grown-up".
+  - Station only: the narrator starts when the picture is there; a card with only chapter 2 plays it; a no-crystal blessing never promises a chest, also when
+    `chest_none` is missing.
+  - The screen firmware compiles (27 %). Station tests pass (`station_app` 26, `station_sync`). Not run on the screen or the iPad. Flash the screen together with the
+    12-27 and 12-30 changes; reload the station page at next use.
+
 ## 2026-12-30 — fixes from the nightly Codex review (merged; firmware NOT flashed yet)
   - Owner: "Yes" to all 26 fixes. Screen firmware and iPad station: the bowl icon is shown for a moment also when its line cannot be played (no sound, a bad
     file); simulated crystals have a rush and a group of their own (`swapCrowd()`), so a bench test no longer hurries a real visitor or takes the circle.

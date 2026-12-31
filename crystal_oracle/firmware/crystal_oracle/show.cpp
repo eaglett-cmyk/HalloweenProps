@@ -357,6 +357,7 @@ struct Seq {
   int8_t   bowlTier = -1;        // tier whose bowl was shown (mini reminder icon), -1 = none
   int32_t  bowlShownAt = -1;     // step time the step's bowl icon appeared (pop-in)
   bool     chestSent = false;    // [station] chests: this visit's Hoard Hub AWARD has gone out
+  bool     chestUnsent = false;  // it was tried and could not go out (yet)
   bool     milestone = false;
   bool     circle = false;
   uint32_t fxNext = 0;           // per-step effect scheduler (confetti, wisp trail)
@@ -1803,11 +1804,12 @@ void setTiming(Step &st, const Timing &tm) {
 void chestAward() {
   Seq &q = s_seq;
   if (!cfg.chests || q.chestSent || q.simulated || !q.decided) return;
-  q.chestSent = true;
   const uint8_t tier = clampTier(q.o.tier);
   const uint8_t chestTier = tier <= 1 ? 1 : tier;
   const bool sent = reader::chest(1 /* hoard_link.h CA_AWARD */, chestTier);
-  vlog::event("chests: award tier %u (prize tier %u)%s", chestTier, tier, sent ? "" : " - NOT SENT, no plinth");
+  q.chestSent = sent;                     // not out: the next frame, or the end of the reveal, tries again
+  if (sent || !q.chestUnsent) vlog::event("chests: award tier %u (prize tier %u)%s", chestTier, tier, sent ? "" : " - NOT SENT, no plinth");
+  q.chestUnsent = !sent;
 }
 
 // Runs s_step until it finishes. Returns false if an event interrupted it.

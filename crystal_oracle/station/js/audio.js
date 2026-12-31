@@ -253,6 +253,9 @@ export const audio = {
   musicPlaying() { return s_mediaMode ? !!(s_elMusic && !s_el.music.paused) : !!s_music; },
   _duck(on) { if (musicGain) musicGain.gain.setTargetAtTime(on ? db(DUCK_DB) : 1, ctx.currentTime, 0.08); },
 
+  // Gets a line ready without starting it. false: it can not be played. (A media element loads its line in voice().)
+  async voiceLoad(path) { return s_mediaMode ? media.exists(path) : !!(await this.buffer(path)); },
+
   // ---- voice line ----  resolves to the duration in ms (0 = nothing plays)
   async voice(path, gainPct = 100) {
     const gen = ++s_voiceGen;

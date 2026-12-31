@@ -330,6 +330,65 @@ test('a voice line still loading when a newer one starts is never played', async
   server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
 });
 
+// ---------------------------------------------------------------- nightly review 2026-12-31
+const showFn = name => { const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../station/js/show.js'), 'utf8').replace(/\r\n/g, '\n'); const at = src.indexOf(`function ${name}(`); assert.ok(at > 0, name); return src.slice(at, src.indexOf('\n}\n', at) + 2); };
+
+test('a chest award that could not be sent is tried again, and else the grown-up is asked', async () => {
+  const { vlog } = await import('../station/js/vlog.js'), { media } = await import('../station/js/media.js'), { audio } = await import('../station/js/audio.js'), chime = audio.chime; audio.chime = () => {};
+  server = url => (url === '/api/index' ? { ok: true, json: async () => ({ assetsOk: true, voice: ['chest_empty_1.wav'] }) } : { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => Uint8Array.from([1]).buffer });
+  await media.load();
+  const real = link.chest, visit = async (n, sends) => {
+    localStorage.m.clear(); S.loadConfig('[station]\nevent_year = 2027\nchests = yes'); await S.loadCounters();
+    let asked = 0, out = 0;
+    link.chest = () => { const ok = sends(++asked); if (ok) out++; return ok; };
+    const from = vlog.recent().length ? vlog.recent().at(-1) : '';
+    try { await playShow(async ({ idle }) => { await idle(); sock.say(placed(n)); stone = true; await tick(); await tick(); await idle(); sock.say(removed(n)); stone = false; await tick(); await tick(); await idle(); }); } finally { link.chest = real; }
+    const all = vlog.recent(); return { asked, out, said: all.slice(all.lastIndexOf(from) + 1).filter(l => /award not sent - chest_empty/.test(l)).length };
+  };
+  const never = await visit(21, () => false), later = await visit(22, k => k > 3), once = await visit(23, () => true);
+  assert.deepEqual([never.out, never.said], [0, 1]);
+  assert.deepEqual([later.out, later.said], [1, 0]);
+  assert.deepEqual(once, { asked: 1, out: 1, said: 0 });
+  audio.chime = chime;
+  S.loadConfig('[story]\nmoon_goal = 50'); localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
+test('a blessing never promises a chest, whatever recordings are missing', () => {
+  const run = (cards, award) => new Function('cards', 'award', `const cfg = { chests: true }, CHEST_NONE = 'chest_none', cue = { BOWL_KEY: ['common'] }, s_seq = {}, s_w = { capChestNone: 'Ask', bowlName: ['Bowl'], chestName: ['Chest'] }, voiceExists = g => cards.includes(g), clampTier = t => t, said = [];
+    const addVoice = (st, g) => said.push(g) - 1, st = { bowlTier: -1, maxMs: 9000, caption: 'Blessed' }; ${showFn('addBowlPart')} addBowlPart(st, 0, 0, 500, award); if (st.tick) { st.tick(499); st.was = st.caption; st.tick(500); } return { said, tier: st.bowlTier, was: st.was, caption: st.caption };`)(cards, award);
+  assert.deepEqual(run(['chest_common', 'bowl_common'], false), { said: [], tier: -1, was: 'Blessed', caption: 'Ask' });
+  assert.deepEqual(run(['chest_common', 'chest_none'], false).said, ['chest_none']);
+  assert.deepEqual(run(['chest_common'], true).said, ['chest_common']);
+});
+
+test('a card with only the second chapter plays it', () => {
+  const avail = (files, on) => new Function('files', 'on', `let s_chapterAvail, s_musicFile, s_musicFullFile; const MUSIC_PATH = '', MUSIC_FULL_PATH = '', cfg = {}, cue = { CHAPTER: 'chapter' }, toffee = { load() {}, on: () => on }, voiceExists = id => files.includes(id), media = { exists: () => false, findVisual: () => ({ kind: 'none' }) };
+    ${showFn('chapterPrefix')} ${showFn('refreshMediaFacts')} refreshMediaFacts(); return s_chapterAvail;`)(files, on);
+  assert.deepEqual([avail(['chapter2_a'], true), avail(['chapter2_a'], false), avail(['chapter_b'], false), avail([], true)], [true, false, true, false]);
+});
+
+test('a line waits for its picture: it starts when the clip is there, not over the scene before', async () => {
+  const { media } = await import('../station/js/media.js'), { audio } = await import('../station/js/audio.js');
+  let release, asked = false; const at = [], real = [audio.voice, audio.voiceLoad, audio.chime];
+  server = url => (url === '/api/index' ? { ok: true, json: async () => ({ assetsOk: true, voice: ['nocrystal_1.wav'], clips: ['nocrystal_1.omj'] }) }
+    : /nocrystal_1\.omj/.test(url) ? { ok: true, status: 200, arrayBuffer: () => { asked = true; return new Promise(r => { release = () => r(new ArrayBuffer(4)); }); } } : { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(4) });
+  await media.load();
+  audio.chime = () => {}; audio.voiceLoad = async () => true; audio.voice = async p => { at.push(p); return 1000; };
+  try {
+    S.loadConfig('');
+    await playShow(async ({ show, idle }) => {
+      await idle(); show.simulate(sim.foreignImage());
+      for (let i = 0; i < 400 && !asked; i++) await tick();
+      if (asked) { assert.deepEqual(at.filter(p => /nocrystal/.test(p)), []); release(); }
+      await idle();
+    });
+  } finally { [audio.voice, audio.voiceLoad, audio.chime] = real; }
+  assert.ok(asked, 'the clip was asked for'); assert.equal(at.filter(p => /nocrystal/.test(p)).length, 1);
+  S.loadConfig('[story]\nmoon_goal = 50'); localStorage.m.clear();
+  server = () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' });
+});
+
 // ---------------------------------------------------------------- the card's index comes at the second try
 test('captions are asked for after the index that had to be fetched again', async () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../station/js/main.js'), 'utf8');

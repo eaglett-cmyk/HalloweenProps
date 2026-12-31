@@ -76,14 +76,14 @@ function newStep(m) {
            rainbow: false, crystalTint: false, energy: 120, rgb: 0x8B5CF6, ambient: 0, sfx: -1, chime: -1,
            bowlTier: -1, bowlMini: false, bowlPart: NO_PART, bowlAt: Infinity, bowlFallback: Infinity, overlay: null, band: null, tick: null };
 }
-function newRun() { return { part: 0, speaking: false, allDone: false, anySpoke: false, lastStarted: -1, partStart: 0, partDur: 0, doneAt: 0, variant: 0, path: '', starting: false }; }
+function newRun() { return { part: 0, speaking: false, allDone: false, anySpoke: false, lastStarted: -1, partStart: 0, partDur: 0, doneAt: 0, variant: 0, path: '', starting: false, ready: null }; }
 function newSeq() {
   return { active: false, simulated: false, rush: false, first: false, removed: false, c: null, colorIdx: 1, rgb: 0x8B5CF6, anim: false, path: null,
            decided: false, recorded: false, o: null, writes: [], nWrites: 0, noWrites: false, writeReq: 0, writePending: false, writeOk: false,
            writeStatus: WS.OK, failedPage: 0, writeTries: 0, writeSentMs: 0, simDoneAt: 0,
            rankBefore: 1, rankAfter: 1, meterFrom: 1, meterTo: 2, gemAt: 0, gemAt2: 0, gemsLit: 0, gemLit: false,
            chargeFill: 0, chargeFullT: -1, chargeLedSent: 0xFF, lockAt: 0, locked: false, gag: 0, bowlTier: -1, bowlShownAt: -1,
-           milestone: false, circle: false, fxNext: 0, fxDone: false, capRank: '', recallLine: '', chestSent: false, chestBeforeCmd: -1, chestAwardAt: 0, chestEmptySaid: false };
+           milestone: false, circle: false, fxNext: 0, fxDone: false, capRank: '', recallLine: '', chestSent: false, chestUnsent: false, chestBeforeCmd: -1, chestAwardAt: 0, chestEmptySaid: false };
 }
 const s_w = {};               // words
 const s_sfx = { absorb: -1, awaken: -1, tap: -1, full: -1, sleepy: -1, button: -1, whoosh: -1, munch: -1, milestone: -1, moonfull: -1, reveal: [-1, -1, -1, -1], gag: [-1, -1, -1, -1, -1, -1] };
@@ -460,13 +460,25 @@ function pollInputs(t) {
 }
 
 // ---------------------------------------------------------------- voice sequencing
+// The step's first line, chosen and decoded but not started: its variant picks the picture, and it speaks only
+// once that picture is there (nightly Codex review, 2026-12-31).
+async function loadFirstPart() {
+  const st = s_step, run = s_run;
+  for (; run.part < st.nVoice && st.partNotBefore[run.part] <= 0; run.part++) {
+    const i = run.part, r = resolveVoice(st.voice[i], st.voiceVar[i], 0);
+    if (!r.v || !await audio.voiceLoad(voicePath(r.group, r.v))) continue;
+    run.ready = { i, r };
+    if (!run.variant) run.variant = r.v;
+    return;
+  }
+}
 async function startNextPart(t) {
   const st = s_step, run = s_run;
   while (s_run.part < st.nVoice) {
     const i = s_run.part;
     if (st.partNotBefore[i] > t) return;
     const prefer = (!st.voiceVar[i] && st.coherent && i > 0) ? s_run.variant : 0;
-    const r = resolveVoice(st.voice[i], st.voiceVar[i], prefer);
+    const r = run.ready && run.ready.i === i ? run.ready.r : resolveVoice(st.voice[i], st.voiceVar[i], prefer);
     if (r.v) {
       const path = voicePath(r.group, r.v);
       const d = await audio.voice(path);
@@ -742,9 +754,10 @@ function addVoice(st, group, variant = 0, cap = null, notBefore = 0) {
 // line ("the grown-up has a treat") and shows no bowl icon; a crystal visit plays chest_<key>.
 function addBowlPart(st, tier, notBefore, fallbackAt, award = true) {
   tier = clampTier(tier);
-  if (cfg.chests && !award && voiceExists(CHEST_NONE)) {
+  if (cfg.chests && !award) {
     s_seq.bowlTier = -1; st.bowlTier = -1;
-    addVoice(st, CHEST_NONE, 0, s_w.capChestNone, notBefore);
+    if (voiceExists(CHEST_NONE)) addVoice(st, CHEST_NONE, 0, s_w.capChestNone, notBefore);
+    else st.tick = t => { if (t >= fallbackAt) st.caption = s_w.capChestNone; return false; };   // no recording: in writing, never another chest's line
     return;
   }
   s_seq.bowlTier = tier; st.bowlTier = tier;
@@ -761,18 +774,19 @@ function setTiming(st, tm) { st.minMs = timingMin(tm); st.maxMs = Math.max(st.mi
 const CHEST_NONE = 'chest_none', CHEST_EMPTY = 'chest_empty', REPLAY_DONE = 'replay_done';
 function chestAward() {
   const q = s_seq;
-  if (!cfg.chests || q.chestSent || q.simulated || !q.decided || !q.o) return;
-  q.chestSent = true;
-  const before = link.chestInfo();
-  q.chestBeforeCmd = before ? before.cmdId : -1; q.chestAwardAt = now();
+  if (!cfg.chests || q.chestSent || q.chestEmptySaid || q.simulated || !q.decided || !q.o) return;
+  const before = link.chestInfo(), at = now();
   const tier = clampTier(q.o.tier), chestTier = tier <= 1 ? 1 : tier;
   const sent = link.chest(CHEST.AWARD, chestTier);
-  vlog.event(`chests: award tier ${chestTier} (prize tier ${tier})${sent ? '' : ' - NOT SENT, plinth socket closed'}`);
+  if (sent || !q.chestUnsent) vlog.event(`chests: award tier ${chestTier} (prize tier ${tier})${sent ? '' : ' - NOT SENT, plinth socket closed; tried again until the reveal is over'}`);
+  q.chestUnsent = !sent;                          // not used up: the next frame, or the end of the reveal, tries again
+  if (sent) { q.chestSent = true; q.chestBeforeCmd = before ? before.cmdId : -1; q.chestAwardAt = at; }
 }
-// true once the hub answered this visit's AWARD with TIER EMPTY (1), STUCK (2) or busy (3): no chest opened. A new
+// true if the award never went out, or once the hub answered this visit's AWARD with TIER EMPTY (1), STUCK (2) or busy (3): no chest opened. A new
 // command id after the award = the hub's reply to it (its 5-s status repeats the last id, so an old failure never counts).
 function chestFailed() {
   const q = s_seq, ci = link.chestInfo();
+  if (cfg.chests && q.chestUnsent) return true;
   if (!cfg.chests || !q.chestSent || !ci || ci.atMs < q.chestAwardAt || ci.cmdId === q.chestBeforeCmd) return false;
   return ci.result >= 1 && ci.result <= 3;
 }
@@ -780,11 +794,12 @@ function chestFailed() {
 // reply came late). Never waits for the hub: no reply (hub off, out of range) = nothing is said.
 async function stepChestEmpty() {
   const q = s_seq;
-  if (q.chestEmptySaid || !chestFailed() || !voiceExists(CHEST_EMPTY)) return;
+  if (q.chestUnsent) chestAward();                // the socket may be back
+  if (q.chestEmptySaid || !chestFailed()) return;
   q.chestEmptySaid = true;
-  vlog.event(`chests: hub answered ${chestResultName(link.chestInfo().result)} - ${CHEST_EMPTY}`);
+  vlog.event(`chests: ${q.chestUnsent ? 'award not sent' : `hub answered ${chestResultName(link.chestInfo().result)}`} - ${CHEST_EMPTY}`);
   const st = s_step = newStep(Mode.Extra);
-  st.vis[0] = CHEST_EMPTY; st.vis[1] = cue.GREET; addVoice(st, CHEST_EMPTY, 0, s_w.capChestEmpty); st.caption = s_w.capChestEmpty;
+  st.vis[0] = CHEST_EMPTY; st.vis[1] = cue.GREET; if (voiceExists(CHEST_EMPTY)) addVoice(st, CHEST_EMPTY, 0, s_w.capChestEmpty); st.caption = s_w.capChestEmpty;
   setTiming(st, T.EXTRA); tintCrystal(st); st.energy = 120; st.ambient = 8;
   await runStep();
 }
@@ -802,7 +817,7 @@ async function runStep() {
   s_stepT0 = now();
   const run = s_run;
   run.starting = true;
-  const first = startNextPart(0).finally(() => { run.starting = false; });
+  const first = loadFirstPart().finally(() => { run.starting = false; });
   if (await inTime(first) === LATE) vlog.event(`voice ${st.voice[run.part]} still loading, the step starts without it`);   // its variant picks the visual variant
   s_vis = { kind: 'none', path: '', stem: '' }; s_visBase = '';
   const vv = st.visVariant || s_run.variant;
@@ -820,10 +835,16 @@ async function runStep() {
   if (s_vis.kind === 'none') s_visBase = '';
   s_shown = s_vis.stem || '';
   loadAnchor(); loadStepMeter(st); loadStepFx(st);
-  if (st.sfx >= 0) audio.sfx(st.sfx, 90); else if (st.chime >= 0) audio.chime(st.chime);
   if (st.freeze) s_freezeOk = snapshotFreeze();
-  s_stepT0 = now();                               // the step's clock starts once its assets are in
-  if (s_run.speaking) s_run.partStart = 0;
+  s_stepT0 = now();                               // the step's clock starts once its assets are in, and its voice with it
+  if (!run.starting) {
+    run.starting = true;
+    await inTime(startNextPart(0).finally(() => { run.starting = false; }));
+    if (st !== s_step) return false;
+    s_stepT0 = now();
+    if (run.speaking) run.partStart = 0;
+  }
+  if (st.sfx >= 0) audio.sfx(st.sfx, 90); else if (st.chime >= 0) audio.chime(st.chime);
 
   let completed = true, lastFrame = s_stepT0;
   for (;;) {
@@ -1448,7 +1469,8 @@ function loadAllSfx() {
 function refreshMediaFacts() {
   toffee.load(cfg.chapter);
   let chapter = media.findVisual(cue.CHAPTER).kind !== 'none';
-  for (let p = 0; p < 6 && !chapter; p++) { const id = `${cue.CHAPTER}_${String.fromCharCode(97 + p)}`; chapter = voiceExists(id) || media.findVisual(id).kind !== 'none'; }
+  const ch = chapterPrefix();                     // the story runChapter() would play
+  for (let p = 0; p < 6 && !chapter; p++) { const id = `${ch}_${String.fromCharCode(97 + p)}`; chapter = voiceExists(id) || media.findVisual(id).kind !== 'none'; }
   s_chapterAvail = chapter;
   s_musicFile = media.exists(MUSIC_PATH); s_musicFullFile = media.exists(MUSIC_FULL_PATH);
 }
